@@ -11,10 +11,16 @@ namespace DotNet.SQLite.CrudGenerator.Exceptions;
 /// </summary>
 public sealed class RepositoryException : DotnetSqliteCrudGeneratorException
 {
-    public RepositoryException(string message) : base(message) { }
+    public RepositoryException(string message) : base(message)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+    }
 
     public RepositoryException(string message, Exception innerException)
-        : base(message, innerException) { }
+        : base(message, innerException)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+    }
 
     public string? EntityType { get; set; }
     public int? EntityId { get; set; }
