@@ -21,6 +21,9 @@ public static class AuditHelper
     /// </summary>
     public static void LogEntityChange(string entityType, string entityId, string operation, string? userId = null, string? details = null)
     {
+        ArgumentNullException.ThrowIfNull(entityType);
+        ArgumentNullException.ThrowIfNull(entityId);
+        ArgumentNullException.ThrowIfNull(operation);
         var entry = new AuditLogEntry
         {
             Id = Guid.NewGuid(),
@@ -54,6 +57,9 @@ public static class AuditHelper
         object? newValue,
         string? userId = null)
     {
+        ArgumentNullException.ThrowIfNull(entityType);
+        ArgumentNullException.ThrowIfNull(entityId);
+        ArgumentNullException.ThrowIfNull(propertyName);
         var details = $"Property '{propertyName}' changed from '{oldValue ?? "null"}' to '{newValue ?? "null"}'";
         LogEntityChange(entityType, entityId, "UPDATE", userId, details);
     }
@@ -63,6 +69,8 @@ public static class AuditHelper
     /// </summary>
     public static IEnumerable<AuditLogEntry> GetEntityAuditTrail(string entityType, string entityId)
     {
+        ArgumentNullException.ThrowIfNull(entityType);
+        ArgumentNullException.ThrowIfNull(entityId);
         lock (_lockObject)
         {
             return _auditLog
@@ -77,6 +85,7 @@ public static class AuditHelper
     /// </summary>
     public static IEnumerable<AuditLogEntry> GetOperationLog(string operation, int limit = 100)
     {
+        ArgumentNullException.ThrowIfNull(operation);
         lock (_lockObject)
         {
             return _auditLog
