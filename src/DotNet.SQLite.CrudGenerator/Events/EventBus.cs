@@ -113,15 +113,18 @@ public sealed class EventBus : IEventBus
     {
         ArgumentNullException.ThrowIfNull(@event);
 
-        // Validate the event using EventBusValidation
-        try
+        // Validate the event using EventBusValidation (only for DomainEvent subclasses)
+        if (@event is DomainEvent domainEvent)
         {
-            EventBusValidation.EnsureValid((DomainEvent?)(object)@event);
-        }
-        catch (ArgumentException ex)
-        {
-            _logger?.LogWarning(ex, "Event validation failed for {EventType}", typeof(TEvent).Name);
-            throw;
+            try
+            {
+                EventBusValidation.EnsureValid(domainEvent);
+            }
+            catch (ArgumentException ex)
+            {
+                _logger?.LogWarning(ex, "Event validation failed for {EventType}", typeof(TEvent).Name);
+                throw;
+            }
         }
 
         var eventType = typeof(TEvent);

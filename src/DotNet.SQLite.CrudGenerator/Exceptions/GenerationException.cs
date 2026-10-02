@@ -16,11 +16,10 @@ public sealed class GenerationException : DotnetSqliteCrudGeneratorException
         ArgumentNullException.ThrowIfNull(message);
     }
 
-    public GenerationException(string message, Exception innerException)
+    public GenerationException(string message, Exception? innerException)
         : base(message, innerException)
     {
         ArgumentNullException.ThrowIfNull(message);
-        ArgumentNullException.ThrowIfNull(innerException);
     }
 
     public string? GenerationType { get; set; }
@@ -53,7 +52,7 @@ public sealed class GenerationException : DotnetSqliteCrudGeneratorException
     /// <summary>
     /// Creates a generation exception for code generation errors.
     /// </summary>
-    public static GenerationException CodeGenerationFailed(string generationType, string sourceEntity, Exception innerException)
+    public static GenerationException CodeGenerationFailed(string generationType, string sourceEntity, Exception? innerException)
     {
         return new GenerationException($"Failed to generate {generationType} for {sourceEntity}", innerException)
         {

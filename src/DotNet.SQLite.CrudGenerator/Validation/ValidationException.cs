@@ -9,7 +9,7 @@ namespace DotNet.SQLite.CrudGenerator.Validation;
 /// <summary>
 /// Exception thrown when validation fails, containing a collection of validation problems.
 /// </summary>
-public sealed class ValidationException : Exception
+public sealed class ValidationException : ArgumentException
 {
     /// <summary>
     /// Gets the collection of validation problems that caused this exception.
@@ -43,16 +43,10 @@ public sealed class ValidationException : Exception
     /// <param name="message">The exception message.</param>
     /// <param name="paramName">The name of the parameter that failed validation.</param>
     public ValidationException(string message, string? paramName)
-        : base(message)
+        : base(message, paramName)
     {
-        ParamName = paramName;
         Problems = Array.Empty<ValidationProblem>();
     }
-
-    /// <summary>
-    /// Gets the name of the parameter that failed validation, if any.
-    /// </summary>
-    public string? ParamName { get; }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ValidationException"/> class with validation problems.

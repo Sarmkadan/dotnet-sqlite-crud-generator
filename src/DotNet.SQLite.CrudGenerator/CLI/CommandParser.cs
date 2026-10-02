@@ -17,7 +17,8 @@ namespace DotNet.SQLite.CrudGenerator.CLI;
 /// </summary>
 public sealed class CommandParser
 {
-    private readonly Dictionary<string, Type> _commands = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Func<ICommand>> _commandFactories = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ICommand> _commandInstances = new(StringComparer.OrdinalIgnoreCase);
     private readonly ILogger<CommandParser>? _logger;
 
     public CommandParser(ILogger<CommandParser>? logger = null)
@@ -25,12 +26,22 @@ public sealed class CommandParser
         _logger = logger;
     }
 
-    public CommandParser RegisterCommand<T>(string name) where T : ICommand
+    public CommandParser RegisterCommand<T>(string name) where T : ICommand, new()
     {
         ArgumentNullException.ThrowIfNull(name);
 
-        _commands[name] = typeof(T);
+        _commandFactories[name] = () => new T();
         _logger?.LogDebug("Registered command {CommandName} with type {CommandType}", name, typeof(T));
+        return this;
+    }
+
+    public CommandParser RegisterCommand(string name, ICommand instance)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(instance);
+
+        _commandInstances[name] = instance;
+        _logger?.LogDebug("Registered command instance {CommandName} with type {CommandType}", name, instance.GetType());
         return this;
     }
 
@@ -62,7 +73,18 @@ public sealed class CommandParser
             }
 
             var commandName = args[0];
-            if (!_commands.TryGetValue(commandName, out var commandType))
+
+            ICommand? command = null;
+            if (_commandInstances.TryGetValue(commandName, out var instance))
+            {
+                command = instance;
+            }
+            else if (_commandFactories.TryGetValue(commandName, out var factory))
+            {
+                command = factory();
+            }
+
+            if (command is null)
             {
                 _logger?.LogWarning("Unknown command {CommandName}", commandName);
                 Console.Error.WriteLine($"Unknown command: '{commandName}'");
@@ -76,7 +98,6 @@ public sealed class CommandParser
                 return 1;
             }
 
-            var command = (ICommand)Activator.CreateInstance(commandType)!;
             var result = await command.ExecuteAsync(args.Skip(1).ToArray());
             _logger?.LogInformation("Command {CommandName} completed with exit code {ExitCode}", commandName, result);
             return result;
@@ -105,7 +126,7 @@ public sealed class CommandParser
         string? bestMatch = null;
         var bestDist = int.MaxValue;
 
-        foreach (var cmd in _commands.Keys)
+        foreach (var cmd in _commandFactories.Keys.Concat(_commandInstances.Keys).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var dist = LevenshteinDistance(input.ToLowerInvariant(), cmd.ToLowerInvariant());
             if (dist < bestDist && dist <= maxDistance)

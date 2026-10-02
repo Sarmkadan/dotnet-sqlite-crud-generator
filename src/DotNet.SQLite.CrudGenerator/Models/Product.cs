@@ -26,11 +26,7 @@ public sealed class Product
     public string Name
     {
         get => _name;
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            _name = value;
-        }
+        set => _name = value;
     }
 
     [StringLength(1000, ErrorMessage = "Description must not exceed 1000 characters")]

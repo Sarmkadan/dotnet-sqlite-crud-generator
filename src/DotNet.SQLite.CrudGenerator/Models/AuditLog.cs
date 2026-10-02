@@ -49,15 +49,7 @@ public sealed class AuditLog
 
     [StringLength(1000, ErrorMessage = "New values must not exceed 1000 characters")]
     [JsonPropertyName("newValues")]
-    public string? NewValues
-    {
-        get => field;
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            field = value;
-        }
-    }
+    public string? NewValues { get; set; }
 
     [StringLength(500, ErrorMessage = "Change reason must not exceed 500 characters")]
     [JsonPropertyName("changeReason")]

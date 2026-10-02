@@ -84,7 +84,7 @@ public sealed class CommandParserTests
     {
         // Arrange
         var fakeCommand = new FakeCommand(returnCode: 42);
-        _parser.RegisterCommand<FakeCommand>("fake");
+        _parser.RegisterCommand("fake", fakeCommand);
 
         var args = new[] { "fake", "--some-option" };
 
@@ -104,7 +104,7 @@ public sealed class CommandParserTests
     {
         // Arrange
         var fakeCommand = new FakeCommand(returnCode: 0);
-        _parser.RegisterCommand<FakeCommand>("fake");
+        _parser.RegisterCommand("fake", fakeCommand);
 
         var args = new[] { commandName };
 

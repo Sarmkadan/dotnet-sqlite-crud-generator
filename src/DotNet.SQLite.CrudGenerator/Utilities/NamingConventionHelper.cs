@@ -64,8 +64,6 @@ public static class NamingConventionHelper
     /// </summary>
     public static string ToCSharpToSqlConvention(string propertyName)
     {
-        ArgumentNullException.ThrowIfNull(propertyName);
-
         if (string.IsNullOrEmpty(propertyName))
             return propertyName;
 
@@ -78,8 +76,6 @@ public static class NamingConventionHelper
     /// </summary>
     public static string ToSqlToCSharpConvention(string columnName)
     {
-        ArgumentNullException.ThrowIfNull(columnName);
-
         if (string.IsNullOrEmpty(columnName))
             return columnName;
 
@@ -161,10 +157,8 @@ public static class NamingConventionHelper
     /// <summary>
     /// Validates a property name follows C# naming conventions.
     /// </summary>
-    public static bool IsValidPropertyName(string propertyName)
+    public static bool IsValidPropertyName(string? propertyName)
     {
-        ArgumentNullException.ThrowIfNull(propertyName);
-
         if (string.IsNullOrEmpty(propertyName))
             return false;
 
