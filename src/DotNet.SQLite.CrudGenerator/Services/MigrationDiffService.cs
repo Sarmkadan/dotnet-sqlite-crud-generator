@@ -7,6 +7,7 @@
 using System.Reflection;
 using System.Text;
 using DotNet.SQLite.CrudGenerator.Data;
+using Microsoft.Extensions.Logging;
 
 namespace DotNet.SQLite.CrudGenerator.Services;
 
@@ -66,13 +67,15 @@ public sealed record MigrationDiff(
 public sealed class MigrationDiffService
 {
     private readonly DatabaseConnection _database;
+    private readonly ILogger<MigrationDiffService>? _logger;
 
     /// <summary>
     /// Initialises the service with an existing <see cref="DatabaseConnection"/>.
     /// </summary>
-    public MigrationDiffService(DatabaseConnection database)
+    public MigrationDiffService(DatabaseConnection database, ILogger<MigrationDiffService>? logger = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
+        _logger = logger;
     }
 
     /// <summary>
@@ -124,23 +127,50 @@ public sealed class MigrationDiffService
 
         await _database.OpenAsync(cancellationToken);
 
-        using var cmd = _database.Connection.CreateCommand();
-        cmd.CommandText = $"PRAGMA table_info(\"{tableName}\")";
-        using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
-
-        while (await reader.ReadAsync(cancellationToken))
+        // Use logging scope keyed by database path
+        using (_logger?.BeginScope(new Dictionary<string, object> { ["DatabasePath"] = _database.Connection.ConnectionString }))
         {
-            var name = reader.GetString(1);
-            // SQLite stores types like "INTEGER", "TEXT", "REAL"; strip any precision suffix.
-            var rawType = reader.GetString(2);
-            var sqliteType = rawType.Split('(')[0].Trim().ToUpperInvariant();
-            var notNull = reader.GetInt32(3) == 1;
-            var isPk = reader.GetInt32(5) > 0;
+            _logger?.LogDebug("Executing PRAGMA table_info for table: {TableName}", tableName);
 
-            result[name] = new ColumnInfo(name, sqliteType, notNull, isPk);
+            using var cmd = _database.Connection.CreateCommand();
+            cmd.CommandText = $"PRAGMA table_info(\"{tableName}\")";
+            using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+
+            int columnCount = 0;
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                columnCount++;
+                var name = reader.GetString(1);
+                // SQLite stores types like "INTEGER", "TEXT", "REAL"; strip any precision suffix.
+                var rawType = reader.GetString(2);
+                var sqliteType = rawType.Split('(')[0].Trim().ToUpperInvariant();
+                var notNull = reader.GetInt32(3) == 1;
+                var isPk = reader.GetInt32(5) > 0;
+
+                // Check for unknown types and log warning
+                if (!IsKnownSqliteType(sqliteType))
+                {
+                    _logger?.LogWarning("Encountered unknown SQLite type '{SqliteType}' for column '{ColumnName}' in table '{TableName}'. Treating as TEXT.", sqliteType, name, tableName);
+                    sqliteType = "TEXT"; // Default to TEXT for unknown types
+                }
+
+                result[name] = new ColumnInfo(name, sqliteType, notNull, isPk);
+            }
+
+            _logger?.LogInformation("Retrieved schema for table '{TableName}': {ColumnCount} columns found", tableName, columnCount);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Checks if the SQLite type is a known/common type.
+    /// </summary>
+    private static bool IsKnownSqliteType(string type)
+    {
+        // Common SQLite types: https://www.sqlite.org/datatype3.html
+        var knownTypes = new[] { "INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC" };
+        return knownTypes.Contains(type, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>

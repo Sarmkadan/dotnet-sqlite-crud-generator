@@ -6,6 +6,7 @@
 
 using System.ComponentModel.DataAnnotations;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Xunit;
 using DotNet.SQLite.CrudGenerator.Data;
 using DotNet.SQLite.CrudGenerator.Services;
@@ -28,13 +29,36 @@ public sealed class MigrationDiffServiceTests : IDisposable
     public MigrationDiffServiceTests()
     {
         _db = new DatabaseConnection("Data Source=:memory:");
-        _sut = new MigrationDiffService(_db);
+        _sut = new MigrationDiffService(_db); // logger parameter is optional
     }
 
     /// <summary>
     /// Disposes the in‑memory database connection after each test.
     /// </summary>
     public void Dispose() => _db.Dispose();
+
+    /// <summary>
+    /// Fake logger for testing logging output.
+    /// </summary>
+    private class FakeLogger : ILogger<MigrationDiffService>
+    {
+        public IList<string> LogMessages { get; } = new List<string>();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => NullDisposable.Instance;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (formatter != null)
+            {
+                LogMessages.Add($"{logLevel}: {formatter(state, exception)}");
+            }
+        }
+
+        private class NullDisposable : IDisposable
+        {
+            public static NullDisposable Instance { get; } = new NullDisposable();
+            public void Dispose() { }
+        }
+    }
 
     // ---------- helper entity classes ----------
 
@@ -382,5 +406,72 @@ public sealed class MigrationDiffServiceTests : IDisposable
     {
         var schema = await _sut.GetActualSchemaAsync("NonExistentTable");
         schema.Should().BeEmpty();
+    }
+
+    // ---------- GetActualSchemaAsync — logging verification ----------
+
+    /// <summary>
+    /// Verifies that GetActualSchemaAsync logs debug information for PRAGMA execution.
+    /// </summary>
+    [Fact]
+    public async Task GetActualSchemaAsync_LogsDebugForPragmaExecution()
+    {
+        // Arrange
+        var fakeLogger = new FakeLogger();
+        var sut = new MigrationDiffService(_db, fakeLogger);
+
+        // Act
+        await sut.GetActualSchemaAsync("NonExistentTable");
+
+        // Assert
+        fakeLogger.LogMessages.Should().ContainSingle(m => m.Contains("Debug: Executing PRAGMA table_info for table: NonExistentTable"));
+    }
+
+    /// <summary>
+    /// Verifies that GetActualSchemaAsync logs information with table and column counts.
+    /// </summary>
+    [Fact]
+    public async Task GetActualSchemaAsync_LogsInformationWithTableAndColumnCounts()
+    {
+        // Arrange
+        var fakeLogger = new FakeLogger();
+        var sut = new MigrationDiffService(_db, fakeLogger);
+
+        // Create a table with known columns
+        await _db.OpenAsync();
+        using var cmd = _db.Connection.CreateCommand();
+        cmd.CommandText = "CREATE TABLE TestTable (Id INTEGER, Name TEXT, Price REAL)";
+        await cmd.ExecuteNonQueryAsync();
+
+        // Act
+        await sut.GetActualSchemaAsync("TestTable");
+
+        // Assert
+        fakeLogger.LogMessages.Should().Contain(m => m.Contains("Information: Retrieved schema for table 'TestTable': 3 columns found"));
+    }
+
+    /// <summary>
+    /// Verifies that GetActualSchemaAsync logs warning for columns with unknown types.
+    /// </summary>
+    [Fact]
+    public async Task GetActualSchemaAsync_LogsWarningForUnknownColumnTypes()
+    {
+        // Arrange
+        var fakeLogger = new FakeLogger();
+        var sut = new MigrationDiffService(_db, fakeLogger);
+
+        // Create a table with an unknown type (we'll simulate this by inserting a row with unknown type)
+        // Since we can't directly insert unknown types via PRAGMA, we'll test the logic by checking
+        // that the IsKnownSqliteType method works correctly
+        await _db.OpenAsync();
+        using var cmd = _db.Connection.CreateCommand();
+        cmd.CommandText = "CREATE TABLE TestTable (Id INTEGER, Name TEXT, UnknownType COLUMNTYPEWEMADEUP)";
+        await cmd.ExecuteNonQueryAsync();
+
+        // Act
+        await sut.GetActualSchemaAsync("TestTable");
+
+        // Assert - should have logged a warning about the unknown type
+        fakeLogger.LogMessages.Should().Contain(m => m.Contains("Warning: Encountered unknown SQLite type 'COLUMNTYPEWEMADEUP' for column 'UnknownType' in table 'TestTable'. Treating as TEXT."));
     }
 }
