@@ -6,10 +6,12 @@
 
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using DotNet.SQLite.CrudGenerator.Attributes;
 using DotNet.SQLite.CrudGenerator.Exceptions;
 using DotNet.SQLite.CrudGenerator.Models;
 using DotNet.SQLite.CrudGenerator.Constants;
+using Microsoft.Extensions.Logging;
 
 namespace DotNet.SQLite.CrudGenerator.Services;
 
@@ -20,11 +22,13 @@ public sealed class GenerationService
 {
     private readonly string _outputPath;
     private readonly SoftDeleteOptions _softDeleteOptions;
+    private readonly CodeWriter _codeWriter;
 
-    public GenerationService(string outputPath = "./Generated", SoftDeleteOptions? softDeleteOptions = null)
+    public GenerationService(string outputPath = "./Generated", SoftDeleteOptions? softDeleteOptions = null, ILogger<CodeWriter>? logger = null)
     {
         _outputPath = outputPath;
         _softDeleteOptions = softDeleteOptions ?? new SoftDeleteOptions { Enabled = false };
+        _codeWriter = new CodeWriter(logger);
         Directory.CreateDirectory(_outputPath);
     }
 
@@ -83,7 +87,7 @@ public sealed class GenerationService
         sb.AppendLine("}");
 
         var filePath = Path.Combine(_outputPath, $"I{entityType.Name}Repository.cs");
-        await File.WriteAllTextAsync(filePath, sb.ToString(), cancellationToken);
+        await _codeWriter.WriteAsync(filePath, sb.ToString(), cancellationToken);
 
         return filePath;
     }
@@ -124,7 +128,7 @@ public sealed class GenerationService
         sb.AppendLine(");");
 
         var filePath = Path.Combine(_outputPath, $"{DateTime.UtcNow:yyyyMMddHHmmss}_{migrationName}.sql");
-        await File.WriteAllTextAsync(filePath, sb.ToString(), cancellationToken);
+        await _codeWriter.WriteAsync(filePath, sb.ToString(), cancellationToken);
 
         return filePath;
     }
@@ -177,7 +181,7 @@ public sealed class GenerationService
         sb.AppendLine("}");
 
         var filePath = Path.Combine(_outputPath, $"{entityType.Name}.proto");
-        await File.WriteAllTextAsync(filePath, sb.ToString(), cancellationToken);
+        await _codeWriter.WriteAsync(filePath, sb.ToString(), cancellationToken);
 
         return filePath;
     }
@@ -503,7 +507,7 @@ public sealed class GenerationService
         sb.AppendLine("}");
 
         var filePath = Path.Combine(_outputPath, $"{entityType.Name}Repository.cs");
-        await File.WriteAllTextAsync(filePath, sb.ToString(), cancellationToken);
+        await _codeWriter.WriteAsync(filePath, sb.ToString(), cancellationToken);
 
         return filePath;
     }

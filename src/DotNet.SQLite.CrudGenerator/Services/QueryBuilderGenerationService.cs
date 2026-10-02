@@ -6,6 +6,8 @@
 
 using System.Reflection;
 using System.Text;
+using System.Threading;
+using Microsoft.Extensions.Logging;
 
 namespace DotNet.SQLite.CrudGenerator.Services;
 
@@ -18,14 +20,17 @@ public sealed class QueryBuilderGenerationService
 {
     /// <summary>Root directory where generated files are written.</summary>
     public string OutputPath { get; }
+    private readonly CodeWriter _codeWriter;
 
     /// <summary>
     /// Initialises the service.
     /// </summary>
     /// <param name="outputPath">Directory that will receive generated .cs files. Created if absent.</param>
-    public QueryBuilderGenerationService(string outputPath = "./Generated")
+    /// <param name="logger">Optional logger for structured logging.</param>
+    public QueryBuilderGenerationService(string outputPath = "./Generated", ILogger<CodeWriter>? logger = null)
     {
         OutputPath = outputPath;
+        _codeWriter = new CodeWriter(logger);
         Directory.CreateDirectory(OutputPath);
     }
 

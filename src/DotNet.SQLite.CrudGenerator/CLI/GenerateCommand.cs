@@ -7,6 +7,7 @@
 using System.Reflection;
 using DotNet.SQLite.CrudGenerator.Exceptions;
 using DotNet.SQLite.CrudGenerator.Services;
+using Microsoft.Extensions.Logging;
 
 namespace DotNet.SQLite.CrudGenerator.CLI;
 
@@ -152,13 +153,16 @@ public sealed class GenerateCommand : ICommand
         return types;
     }
 
+    private readonly CodeWriter _codeWriter = new();
+
     private void WriteFile(string path, string content)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
 
-        File.WriteAllText(path, content);
+        // Using synchronous Write method for simplicity in CLI context
+        _codeWriter.Write(path, content);
     }
 
     private void PrintHelp()
