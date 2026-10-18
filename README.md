@@ -310,7 +310,9 @@ Note: The CLI is defined in `src/DotNet.SQLite.CrudGenerator/Program.cs`.
 
 ## Type mapping
 
-There is no `TypeMapper` class, and the generator does not map SQLite types to C# types. Mapping runs in one direction only: C# property type to SQLite column type, used when generating migrations. The generator never creates entity classes from a database file. `SchemaReader` only reads table names and column declared types.
+The generator maps C# property types to SQLite column types, used when generating migrations. It never creates entity classes from a database file, and `SchemaReader` only reads table names and column declared types.
+
+`TypeMapper` (`src/DotNet.SQLite.CrudGenerator/Utilities/TypeMapper.cs`) maps the other way, from a SQLite declared type to a C# type name. It has built-in mappings for `INTEGER`, `REAL`, `TEXT` and `BLOB`, which `TypeMapperOptions.CustomMappings` can override. Any other declared type gets `TypeMapperOptions.FallbackType`, which must be set. The options are validated when the mapper is constructed, and an `OptionsValidationException` lists every invalid entry. The generator does not use `TypeMapper` yet.
 
 The migration DDL is produced by `GenerationService` (`GenerateColumnDefinitions` and `GetNullableColumnDefinition` in `src/DotNet.SQLite.CrudGenerator/Services/GenerationService.cs`). The table below reflects that code.
 
