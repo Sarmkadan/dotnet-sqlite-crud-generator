@@ -61,6 +61,16 @@ public sealed class GenerationService
 
         var sb = new StringBuilder();
         AppendFileHeader(sb);
+        sb.AppendLine("using System;");
+        sb.AppendLine("using System.Collections.Generic;");
+        sb.AppendLine("using System.Threading;");
+        sb.AppendLine("using System.Threading.Tasks;");
+        // Add using directive for the entity's namespace if it's different from the generated namespace
+        if (!string.IsNullOrEmpty(entityType.Namespace) && !entityType.Namespace.Equals("DotNet.SQLite.CrudGenerator.Repositories", StringComparison.Ordinal))
+        {
+            sb.AppendLine($"using {entityType.Namespace};");
+        }
+        sb.AppendLine();
         sb.AppendLine("namespace DotNet.SQLite.CrudGenerator.Repositories;");
         sb.AppendLine();
         sb.AppendLine($"/// <summary>");
@@ -249,7 +259,8 @@ public sealed class GenerationService
                 _ when prop.PropertyType == typeof(decimal) => $"{prop.Name} REAL{notNull}",
                 _ when prop.PropertyType == typeof(bool) => $"{prop.Name} INTEGER{notNull}",
                 _ when prop.PropertyType == typeof(DateTime) => $"{prop.Name} TEXT{notNull}",
-                _ when Nullable.GetUnderlyingType(prop.PropertyType) is not null => $"{prop.Name} TEXT",
+                _ when Nullable.GetUnderlyingType(prop.PropertyType) is not null =>
+                    GetNullableColumnDefinition(prop),
                 _ => $"{prop.Name} TEXT{notNull}"
             };
 
@@ -257,6 +268,22 @@ public sealed class GenerationService
         }
 
         return columns;
+    }
+
+    private string GetNullableColumnDefinition(PropertyInfo prop)
+    {
+        var underlyingType = Nullable.GetUnderlyingType(prop.PropertyType)!;
+        if (underlyingType == typeof(string))
+            return $"{prop.Name} TEXT";
+        if (underlyingType == typeof(int))
+            return $"{prop.Name} INTEGER";
+        if (underlyingType == typeof(decimal))
+            return $"{prop.Name} REAL";
+        if (underlyingType == typeof(bool))
+            return $"{prop.Name} INTEGER";
+        if (underlyingType == typeof(DateTime))
+            return $"{prop.Name} TEXT";
+        return $"{prop.Name} TEXT";
     }
 
     private List<string> GenerateCompositeKeyColumnDefinitions(PropertyInfo[] properties, List<PropertyInfo> compositeKeyProps)
@@ -287,7 +314,8 @@ public sealed class GenerationService
                     _ when prop.PropertyType == typeof(decimal) => $"{prop.Name} REAL{notNull}",
                     _ when prop.PropertyType == typeof(bool) => $"{prop.Name} INTEGER{notNull}",
                     _ when prop.PropertyType == typeof(DateTime) => $"{prop.Name} TEXT{notNull}",
-                    _ when Nullable.GetUnderlyingType(prop.PropertyType) is not null => $"{prop.Name} TEXT",
+                    _ when Nullable.GetUnderlyingType(prop.PropertyType) is not null =>
+                        GetNullableColumnDefinition(prop),
                     _ => $"{prop.Name} TEXT{notNull}"
                 };
             }
