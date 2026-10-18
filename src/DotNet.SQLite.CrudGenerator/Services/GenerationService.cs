@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using DotNet.SQLite.CrudGenerator.Attributes;
+using DotNet.SQLite.CrudGenerator.Configuration;
 using DotNet.SQLite.CrudGenerator.Exceptions;
 using DotNet.SQLite.CrudGenerator.Models;
 using DotNet.SQLite.CrudGenerator.Constants;
@@ -21,15 +22,33 @@ namespace DotNet.SQLite.CrudGenerator.Services;
 public sealed class GenerationService
 {
     private readonly string _outputPath;
+    private readonly string _namespace;
     private readonly SoftDeleteOptions _softDeleteOptions;
     private readonly CodeWriter _codeWriter;
 
-    public GenerationService(string outputPath = "./Generated", SoftDeleteOptions? softDeleteOptions = null, ILogger<CodeWriter>? logger = null)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GenerationService"/> class using the specified options.
+    /// </summary>
+    /// <param name="options">The generation options. Validated before any work is done.</param>
+    /// <param name="softDeleteOptions">Optional soft-delete configuration.</param>
+    /// <param name="logger">Optional logger for file writes.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is null.</exception>
+    /// <exception cref="OptionsValidationException">Thrown when <paramref name="options"/> fails validation.</exception>
+    public GenerationService(CrudGeneratorOptions options, SoftDeleteOptions? softDeleteOptions = null, ILogger<CodeWriter>? logger = null)
     {
-        _outputPath = outputPath;
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+
+        _outputPath = options.OutputDirectory;
+        _namespace = options.Namespace;
         _softDeleteOptions = softDeleteOptions ?? new SoftDeleteOptions { Enabled = false };
         _codeWriter = new CodeWriter(logger);
         Directory.CreateDirectory(_outputPath);
+    }
+
+    public GenerationService(string outputPath = "./Generated", SoftDeleteOptions? softDeleteOptions = null, ILogger<CodeWriter>? logger = null)
+        : this(new CrudGeneratorOptions { OutputDirectory = outputPath }, softDeleteOptions, logger)
+    {
     }
 
     /// <summary>
@@ -66,12 +85,12 @@ public sealed class GenerationService
         sb.AppendLine("using System.Threading;");
         sb.AppendLine("using System.Threading.Tasks;");
         // Add using directive for the entity's namespace if it's different from the generated namespace
-        if (!string.IsNullOrEmpty(entityType.Namespace) && !entityType.Namespace.Equals("DotNet.SQLite.CrudGenerator.Repositories", StringComparison.Ordinal))
+        if (!string.IsNullOrEmpty(entityType.Namespace) && !entityType.Namespace.Equals(_namespace, StringComparison.Ordinal))
         {
             sb.AppendLine($"using {entityType.Namespace};");
         }
         sb.AppendLine();
-        sb.AppendLine("namespace DotNet.SQLite.CrudGenerator.Repositories;");
+        sb.AppendLine($"namespace {_namespace};");
         sb.AppendLine();
         sb.AppendLine($"/// <summary>");
         sb.AppendLine($"/// Repository interface for {entityType.Name} entities.");
@@ -414,12 +433,12 @@ public sealed class GenerationService
         sb.AppendLine("using Microsoft.Data.Sqlite;");
         sb.AppendLine("using Microsoft.Extensions.Logging;");
         // Mirror the interface generator: import the entity's namespace so the implementation compiles for models outside the generated namespace
-        if (!string.IsNullOrEmpty(entityType.Namespace) && !entityType.Namespace.Equals("DotNet.SQLite.CrudGenerator.Repositories", StringComparison.Ordinal))
+        if (!string.IsNullOrEmpty(entityType.Namespace) && !entityType.Namespace.Equals(_namespace, StringComparison.Ordinal))
         {
             sb.AppendLine($"using {entityType.Namespace};");
         }
         sb.AppendLine();
-        sb.AppendLine("namespace DotNet.SQLite.CrudGenerator.Repositories;");
+        sb.AppendLine($"namespace {_namespace};");
         sb.AppendLine();
         sb.AppendLine($"/// <summary>");
         sb.AppendLine($"/// Repository implementation for {entityType.Name} entities.");

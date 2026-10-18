@@ -5,6 +5,7 @@
 // =============================================================================
 
 using System.Reflection;
+using DotNet.SQLite.CrudGenerator.Configuration;
 using DotNet.SQLite.CrudGenerator.Exceptions;
 using DotNet.SQLite.CrudGenerator.Services;
 using Microsoft.Extensions.Logging;
@@ -34,7 +35,12 @@ public sealed class GenerateCommand : ICommand
             if (_verbose)
                 Console.WriteLine($"Model: {_modelName ?? "All"}, Output: {_outputDirectory}");
 
-            var generationService = new GenerationService();
+            var options = new CrudGeneratorOptions
+            {
+                OutputDirectory = _outputDirectory,
+                TableFilter = _modelName is null ? null : new[] { _modelName }
+            };
+            var generationService = new GenerationService(options);
             var models = LoadModels();
 
             if (_modelName is not null)
