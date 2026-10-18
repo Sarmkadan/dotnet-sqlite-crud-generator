@@ -13,14 +13,15 @@
     <PackageId>Zaiets.dotnet.sqlite.crud.generator</PackageId>
     <Version>1.0.0</Version>
     <Authors>Vladyslav Zaiets</Authors>
-    <Description>Source generator that creates CRUD operations, migrations, and gRPC services from C# models</Description>
-    <PackageTags>dotnet sqlite crud source-generator grpc migrations orm</PackageTags>
+    <Description>Generates SQLite CRUD repositories, migrations, and gRPC services from C# model classes.</Description>
+    <PackageTags>sqlite;crud;codegen;source-generator;dotnet</PackageTags>
     <PackageProjectUrl>https://github.com/sarmkadan/dotnet-sqlite-crud-generator</PackageProjectUrl>
     <RepositoryUrl>https://github.com/sarmkadan/dotnet-sqlite-crud-generator</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,7 +37,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="\" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
 </Project>
