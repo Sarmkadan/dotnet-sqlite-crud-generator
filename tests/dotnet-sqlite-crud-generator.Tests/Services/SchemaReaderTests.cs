@@ -339,4 +339,180 @@ public sealed class SchemaReaderTests : IDisposable
         fakeLogger.LogMessages.Should().Contain(m => m.Contains("TestTable")); // TableName in scope
         // We can't easily assert the scope structure, but we know it's being used from the implementation
     }
+
+    // ---------- Integration Tests for SchemaReader ----------
+
+    /// <summary>
+    /// Verifies that GetTableSchemaAsync correctly reports common SQLite affinities.
+    /// Note: BOOLEAN and DATETIME are not native SQLite types and are treated as unknown,
+    /// defaulting to TEXT with a warning logged.
+    /// </summary>
+    [Fact]
+    public async Task GetTableSchemaAsync_ReportsCommonSqliteAffinities()
+    {
+        // Arrange
+        await _connection.OpenAsync();
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = @"
+            CREATE TABLE AffinityTest (
+                Id INTEGER,
+                Name TEXT,
+                Price REAL,
+                Data BLOB,
+                Value NUMERIC,
+                IsActive BOOLEAN,
+                CreatedAt DATETIME
+            );
+        ";
+        await cmd.ExecuteNonQueryAsync();
+
+        // Act
+        var schema = await _sut.GetTableSchemaAsync("AffinityTest");
+
+        // Assert
+        schema.Should().ContainKey("Id");
+        schema["Id"].SqliteType.Should().Be("INTEGER");
+
+        schema.Should().ContainKey("Name");
+        schema["Name"].SqliteType.Should().Be("TEXT");
+
+        schema.Should().ContainKey("Price");
+        schema["Price"].SqliteType.Should().Be("REAL");
+
+        schema.Should().ContainKey("Data");
+        schema["Data"].SqliteType.Should().Be("BLOB");
+
+        schema.Should().ContainKey("Value");
+        schema["Value"].SqliteType.Should().Be("NUMERIC");
+
+        // BOOLEAN and DATETIME are not native SQLite types - they're treated as unknown
+        // and defaulted to TEXT (with warnings logged)
+        schema.Should().ContainKey("IsActive");
+        schema["IsActive"].SqliteType.Should().Be("TEXT");
+
+        schema.Should().ContainKey("CreatedAt");
+        schema["CreatedAt"].SqliteType.Should().Be("TEXT");
+    }
+
+    /// <summary>
+    /// Verifies that GetTableSchemaAsync correctly reports composite primary key.
+    /// </summary>
+    [Fact]
+    public async Task GetTableSchemaAsync_ReportsCompositePrimaryKey()
+    {
+        // Arrange
+        await _connection.OpenAsync();
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = @"
+            CREATE TABLE CompositePkTable (
+                Part1 INTEGER,
+                Part2 TEXT,
+                Value REAL,
+                PRIMARY KEY (Part1, Part2)
+            );
+        ";
+        await cmd.ExecuteNonQueryAsync();
+
+        // Act
+        var schema = await _sut.GetTableSchemaAsync("CompositePkTable");
+
+        // Assert
+        schema.Should().ContainKey("Part1");
+        schema["Part1"].IsPrimaryKey.Should().BeTrue();
+        schema["Part1"].SequenceNumber.Should().Be(0);
+
+        schema.Should().ContainKey("Part2");
+        schema["Part2"].IsPrimaryKey.Should().BeTrue();
+        schema["Part2"].SequenceNumber.Should().Be(1);
+
+        schema.Should().ContainKey("Value");
+        schema["Value"].IsPrimaryKey.Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Verifies that foreign key information is available (though SchemaReader focuses on table/column schema).
+    /// Note: SchemaReader doesn't currently expose foreign keys via PRAGMA table_info,
+    /// but we can verify the tables and columns exist as expected.
+    /// </summary>
+    [Fact]
+    public async Task GetAllSchemasAsync_IncludesTablesWithForeignKeyRelationship()
+    {
+        // Arrange
+        await _connection.OpenAsync();
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = @"
+            CREATE TABLE Authors (
+                Id INTEGER PRIMARY KEY,
+                Name TEXT NOT NULL
+            );
+
+            CREATE TABLE Books (
+                Id INTEGER PRIMARY KEY,
+                Title TEXT NOT NULL,
+                AuthorId INTEGER,
+                FOREIGN KEY (AuthorId) REFERENCES Authors(Id)
+            );
+        ";
+        await cmd.ExecuteNonQueryAsync();
+
+        // Act
+        var allSchemas = await _sut.GetAllSchemasAsync();
+
+        // Assert
+        allSchemas.Should().ContainKey("Authors");
+        allSchemas["Authors"].Should().ContainKeys(new[] { "Id", "Name" });
+
+        allSchemas.Should().ContainKey("Books");
+        allSchemas["Books"].Should().ContainKeys(new[] { "Id", "Title", "AuthorId" });
+
+        // Verify AuthorId column properties
+        var booksSchema = allSchemas["Books"];
+        booksSchema["AuthorId"].Name.Should().Be("AuthorId");
+        booksSchema["AuthorId"].SqliteType.Should().Be("INTEGER");
+        booksSchema["AuthorId"].NotNull.Should().BeFalse(); // FK columns are nullable by default unless specified
+    }
+
+    /// <summary>
+    /// Verifies that SQLite internal tables (sqlite_sequence) and views are handled appropriately.
+    /// </summary>
+    [Fact]
+    public async Task GetTableNamesAsync_ExcludesSqliteInternalTables()
+    {
+        // Arrange
+        await _connection.OpenAsync();
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = @"
+            CREATE TABLE RealTable (Id INTEGER);
+            CREATE VIEW RealView AS SELECT Id FROM RealTable;
+        ";
+        await cmd.ExecuteNonQueryAsync();
+
+        // Act
+        var tableNames = await _sut.GetTableNamesAsync();
+
+        // Assert
+        tableNames.Should().ContainSingle();
+        tableNames.First().Should().Be("RealTable");
+        // Should not contain sqlite_sequence (auto-created) or sqlite_* tables
+        tableNames.Should().NotContain(t => t.StartsWith("sqlite_"));
+        // Views are also excluded by the WHERE type='table' clause
+    }
+
+    /// <summary>
+    /// Verifies that GetTableNamesAsync returns empty list for empty database rather than throwing.
+    /// </summary>
+    [Fact]
+    public async Task GetTableNamesAsync_ReturnsEmptyList_ForEmptyDatabase()
+    {
+        // Arrange - connection is already to empty in-memory database
+        // Act
+        var tableNames = await _sut.GetTableNamesAsync();
+
+        // Assert
+        tableNames.Should().BeEmpty();
+    }
 }
