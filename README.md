@@ -1,5 +1,119 @@
 // # DotNet SQLite CRUD Generator
 
+## Getting started
+
+Requires the .NET 10 SDK.
+
+### Install
+
+```bash
+dotnet add package Zaiets.dotnet.sqlite.crud.generator --version 1.0.0
+```
+
+The project is packaged as a NuGet library (not a `dotnet tool`), so it is added as a normal package reference.
+
+### Step 1: Generate code for an existing SQLite file
+
+Create the model. The table name must be the class name plus `s` (`Customer` maps to `Customers`), because `Repository<T, TKey>` derives the table name that way. The generator does not create entity classes from the file's schema; `SchemaReader` only lists the tables.
+
+```csharp
+// Models/Customer.cs
+namespace MyApp.Models;
+
+public class Customer
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? Email { get; set; }
+}
+```
+
+Replace `Program.cs` with the following, then run `dotnet run`. Change `app.db` to the path of your database. The file is created if it does not exist.
+
+```csharp
+// Program.cs
+using DotNet.SQLite.CrudGenerator.Services;
+using Microsoft.Data.Sqlite;
+using MyApp.Models;
+
+const string dbPath = "app.db";
+
+// 1. Point at the existing SQLite file and list its tables
+await using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+{
+    await connection.OpenAsync();
+    var tables = await new SchemaReader(connection).GetTableNamesAsync();
+    Console.WriteLine($"Tables in {dbPath}: {string.Join(", ", tables)}");
+}
+
+// 2. Generate the repository interface, repository class and migration
+var generator = new GenerationService("Generated");
+await generator.GenerateRepositoryInterfaceAsync(typeof(Customer));
+await generator.GenerateRepositoryImplementationAsync(typeof(Customer));
+var migrationPath = await generator.GenerateMigrationAsync(typeof(Customer), "CreateCustomers");
+
+// 3. Apply the migration (CREATE TABLE IF NOT EXISTS) to the database
+await using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+{
+    await connection.OpenAsync();
+    using var command = connection.CreateCommand();
+    command.CommandText = await File.ReadAllTextAsync(migrationPath);
+    await command.ExecuteNonQueryAsync();
+}
+
+Console.WriteLine("Generated code written to ./Generated");
+```
+
+### Step 2: Use a generated repository
+
+The `Generated/` folder is compiled automatically with the default project globbing. Replace `Program.cs` with the following, then run `dotnet run` again. `AddAsync`, `GetByIdAsync`, `UpdateAsync` and `DeleteAsync` are the generated repository's Insert, GetById, Update and Delete operations.
+
+```csharp
+// Program.cs
+using DotNet.SQLite.CrudGenerator.Data;
+using DotNet.SQLite.CrudGenerator.Repositories;
+using MyApp.Models;
+
+await using var db = new DatabaseConnection("Data Source=app.db");
+await db.OpenAsync();
+
+var customers = new CustomerRepository(db);
+
+// Insert
+var created = await customers.AddAsync(new Customer { Name = "Ada", Email = "ada@example.com" });
+Console.WriteLine($"Inserted Id={created.Id}");
+
+// GetById
+var found = await customers.GetByIdAsync(created.Id);
+Console.WriteLine($"Found: {found?.Name} <{found?.Email}>");
+
+// Update
+found!.Email = "ada@new.example.com";
+Console.WriteLine($"Updated: {await customers.UpdateAsync(found)}");
+
+// Delete
+Console.WriteLine($"Deleted: {await customers.DeleteAsync(created.Id)}");
+```
+
+### Output folder structure
+
+After step 1, the project looks like this:
+
+```text
+MyApp/
+├── MyApp.csproj
+├── Program.cs
+├── Models/
+│   └── Customer.cs
+├── app.db
+└── Generated/
+    ├── ICustomerRepository.cs          # repository interface
+    ├── CustomerRepository.cs           # repository class (Repository<Customer, int>)
+    └── 20261018083620_CreateCustomers.sql  # CREATE TABLE IF NOT EXISTS Customers (...)
+```
+
+The migration file name starts with a timestamp, so each run of step 1 adds a new `.sql` file. Each run is safe to apply because the statement uses `IF NOT EXISTS`.
+
 ## ConfigurationExceptionValidation
 
 `ConfigurationExceptionValidation` is a static utility class that provides validation helpers for configuration values used throughout the SQLite CRUD Generator. It offers methods to validate configuration names, values, connection strings, file paths, and timeout values, ensuring consistent error handling when configuration validation fails.

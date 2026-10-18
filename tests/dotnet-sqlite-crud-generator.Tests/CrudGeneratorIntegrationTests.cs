@@ -120,7 +120,7 @@ namespace DotNet.SQLite.CrudGenerator.Tests
             customerContent.Should().Contain("Task<Customer?> GetByIdAsync(int id, CancellationToken cancellationToken = default);");
             customerContent.Should().Contain("Task<IEnumerable<Customer>> GetAllAsync(CancellationToken cancellationToken = default);");
             customerContent.Should().Contain("Task<Customer> AddAsync(Customer entity, CancellationToken cancellationToken = default);");
-            customerContent.Should().Contain("Task<Customer> UpdateAsync(Customer entity, CancellationToken cancellationToken = default);");
+            customerContent.Should().Contain("Task<bool> UpdateAsync(Customer entity, CancellationToken cancellationToken = default);");
             customerContent.Should().Contain("Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default);");
 
             orderContent.Should().Contain("namespace DotNet.SQLite.CrudGenerator.Repositories;");
@@ -128,7 +128,7 @@ namespace DotNet.SQLite.CrudGenerator.Tests
             orderContent.Should().Contain("Task<Order?> GetByIdAsync(int id, CancellationToken cancellationToken = default);");
             orderContent.Should().Contain("Task<IEnumerable<Order>> GetAllAsync(CancellationToken cancellationToken = default);");
             orderContent.Should().Contain("Task<Order> AddAsync(Order entity, CancellationToken cancellationToken = default);");
-            orderContent.Should().Contain("Task<Order> UpdateAsync(Order entity, CancellationToken cancellationToken = default);");
+            orderContent.Should().Contain("Task<bool> UpdateAsync(Order entity, CancellationToken cancellationToken = default);");
             orderContent.Should().Contain("Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default);");
 
             // Assert - Generated migrations contain expected SQL

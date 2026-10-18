@@ -83,7 +83,7 @@ public sealed class GenerationService
         sb.AppendLine($" Task<IEnumerable<{entityType.Name}>> GetAllAsync(CancellationToken cancellationToken = default);");
 
         sb.AppendLine($" Task<{entityType.Name}> AddAsync({entityType.Name} entity, CancellationToken cancellationToken = default);");
-        sb.AppendLine($" Task<{entityType.Name}> UpdateAsync({entityType.Name} entity, CancellationToken cancellationToken = default);");
+        sb.AppendLine($" Task<bool> UpdateAsync({entityType.Name} entity, CancellationToken cancellationToken = default);");
 
         // Update DeleteAsync to use soft-delete when enabled
         if (_softDeleteOptions.Enabled)
@@ -413,6 +413,11 @@ public sealed class GenerationService
         sb.AppendLine("using DotNet.SQLite.CrudGenerator.Interfaces;");
         sb.AppendLine("using Microsoft.Data.Sqlite;");
         sb.AppendLine("using Microsoft.Extensions.Logging;");
+        // Mirror the interface generator: import the entity's namespace so the implementation compiles for models outside the generated namespace
+        if (!string.IsNullOrEmpty(entityType.Namespace) && !entityType.Namespace.Equals("DotNet.SQLite.CrudGenerator.Repositories", StringComparison.Ordinal))
+        {
+            sb.AppendLine($"using {entityType.Namespace};");
+        }
         sb.AppendLine();
         sb.AppendLine("namespace DotNet.SQLite.CrudGenerator.Repositories;");
         sb.AppendLine();
@@ -493,7 +498,7 @@ public sealed class GenerationService
         sb.AppendLine();
 
         // Generate UpdateAsync
-        sb.AppendLine($"    public override async Task<{entityType.Name}> UpdateAsync({entityType.Name} entity, CancellationToken cancellationToken = default)");
+        sb.AppendLine($"    public override async Task<bool> UpdateAsync({entityType.Name} entity, CancellationToken cancellationToken = default)");
         sb.AppendLine("    {");
         sb.AppendLine("        return await base.UpdateAsync(entity, cancellationToken);");
         sb.AppendLine("    }");

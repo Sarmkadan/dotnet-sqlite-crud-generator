@@ -105,7 +105,7 @@ public sealed class GenerationServiceTests : IDisposable
         content.Should().Contain("Task<TestProduct?> GetByIdAsync(int id, CancellationToken cancellationToken = default);");
         content.Should().Contain("Task<IEnumerable<TestProduct>> GetAllAsync(CancellationToken cancellationToken = default);");
         content.Should().Contain("Task<TestProduct> AddAsync(TestProduct entity, CancellationToken cancellationToken = default);");
-        content.Should().Contain("Task<TestProduct> UpdateAsync(TestProduct entity, CancellationToken cancellationToken = default);");
+        content.Should().Contain("Task<bool> UpdateAsync(TestProduct entity, CancellationToken cancellationToken = default);");
         content.Should().Contain("Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default);");
     }
 
