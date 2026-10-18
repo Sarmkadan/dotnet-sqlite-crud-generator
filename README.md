@@ -308,6 +308,59 @@ Options:
 
 Note: The CLI is defined in `src/DotNet.SQLite.CrudGenerator/Program.cs`.
 
+## Type mapping
+
+There is no `TypeMapper` class, and the generator does not map SQLite types to C# types. Mapping runs in one direction only: C# property type to SQLite column type, used when generating migrations. The generator never creates entity classes from a database file. `SchemaReader` only reads table names and column declared types.
+
+The migration DDL is produced by `GenerationService` (`GenerateColumnDefinitions` and `GetNullableColumnDefinition` in `src/DotNet.SQLite.CrudGenerator/Services/GenerationService.cs`). The table below reflects that code.
+
+| C# property type | SQLite column (not nullable) | SQLite column (nullable: `T?`, or reference type without `[Required]`) |
+|------------------|------------------------------|------------------------------------------------------------------------|
+| `int`            | `INTEGER NOT NULL`           | `INTEGER`                                                              |
+| `bool`           | `INTEGER NOT NULL`           | `INTEGER`                                                              |
+| `decimal`        | `REAL NOT NULL`              | `REAL`                                                                 |
+| `string`         | `TEXT NOT NULL` (with `[Required]`) | `TEXT`                                                          |
+| `DateTime`       | `TEXT NOT NULL`              | `TEXT`                                                                 |
+| `long`, `short`, `byte`, `double`, `float`, `Guid`, `byte[]`, other types | `TEXT NOT NULL` | `TEXT` |
+
+Special cases:
+- The `Id` property is always `INTEGER PRIMARY KEY AUTOINCREMENT`, whatever its type.
+- Properties named `CreatedAt` or `UpdatedAt` are always `TEXT NOT NULL`, whatever their type.
+- Composite key columns (`[CompositeKey]`) are always `NOT NULL`: `INTEGER` for `int`/`long`, otherwise `TEXT`.
+- `long` is not in the DDL switch, so it falls through to `TEXT`, and `long?` also becomes `TEXT`. Use `int` for integer keys and counters.
+
+### Nullability
+
+- A nullable value type (`int?`, `decimal?`, `bool?`, `DateTime?`) produces a column without `NOT NULL`.
+- A non-nullable value type (`int`, `decimal`, `bool`, ...) produces `NOT NULL`.
+- A reference type (`string`, `byte[]`) produces a nullable column unless it has `[Required]`. `string?` and `string` without `[Required]` both produce `TEXT`.
+
+Nullable reference annotations (`string?`) affect only the generated C# types. The generator decides `NOT NULL` from `[Required]` and the value-type rule above, not from `?`.
+
+### Example
+
+```csharp
+using System.ComponentModel.DataAnnotations;
+
+public class Invoice
+{
+    public int Id { get; set; }                                     // Id INTEGER PRIMARY KEY AUTOINCREMENT
+    [Required] public string Number { get; set; } = string.Empty;  // Number TEXT NOT NULL
+    public string? Note { get; set; }                               // Note TEXT
+    public int Quantity { get; set; }                               // Quantity INTEGER NOT NULL
+    public int? Discount { get; set; }                              // Discount INTEGER
+    public decimal Total { get; set; }                              // Total REAL NOT NULL
+}
+```
+
+### Overriding or extending a mapping
+
+Not supported. The mapping is private to `GenerationService`, and there is no attribute, option, or public extension point to change a column type. To store a different type, either change the C# property type to one that is mapped the way you need, or edit the generated migration SQL by hand before applying it. Regenerating the migration overwrites hand edits.
+
+### Known mismatch with `diff`
+
+`MigrationDiffService` (used by the `diff` command) has its own C# to SQLite mapping. For `long`, `short`, `byte`, `float`, `double` and their nullable forms, it expects `INTEGER` or `REAL`, but the migration creates `TEXT`. `diff` therefore reports a type mismatch for these columns even when the database matches the migration.
+
 ## Data Export
 
 The `DataExportService` class in `src/DotNet.SQLite.CrudGenerator/Services/DataExportService.cs` exports entity collections to a variety of text formats. It is a thin facade over the formatters in `src/DotNet.SQLite.CrudGenerator/Formatters` and supports streaming output to files and streams.
