@@ -44,10 +44,19 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
     private long _cacheVersion;
 
     protected Repository(DatabaseConnection database, ILogger<Repository<T, TKey>>? logger = null)
+        : this(database, typeof(T).Name + TableNameSuffix, logger)
+    {
+    }
+
+    /// <summary>
+    /// Initializes the repository with an explicit table name, for entities whose table
+    /// does not follow the default <c>{TypeName}s</c> convention (e.g. Category -> Categories).
+    /// </summary>
+    protected Repository(DatabaseConnection database, string tableName, ILogger<Repository<T, TKey>>? logger = null)
     {
         _logger = logger;
         _database = database ?? throw new ArgumentNullException(nameof(database));
-        _tableName = typeof(T).Name + TableNameSuffix;
+        _tableName = tableName;
         _primaryKeyColumn = DefaultPrimaryKeyColumn;
     }
 

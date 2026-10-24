@@ -156,7 +156,7 @@ public sealed class OrderRepository : Repository<Order, int>
 /// </summary>
 public sealed class CategoryRepository : Repository<Category, int>
 {
-    public CategoryRepository(DatabaseConnection database) : base(database) { }
+    public CategoryRepository(DatabaseConnection database) : base(database, "Categories") { }
 
     public async Task<IEnumerable<Category>> GetRootCategoriesAsync(CancellationToken cancellationToken = default)
     {
