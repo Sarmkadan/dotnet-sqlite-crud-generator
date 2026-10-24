@@ -24,6 +24,8 @@ public sealed class CommandParser
     public CommandParser(ILogger<CommandParser>? logger = null)
     {
         _logger = logger;
+
+        RegisterCommand<SeedCommand>("seed");
     }
 
     public CommandParser RegisterCommand<T>(string name) where T : ICommand, new()
@@ -177,6 +179,7 @@ Commands:
   list          List all available models for generation
   validate      Validate model definitions
   stats         Show database statistics
+  seed          Fill the database with sample Categories, Users, Products and Orders
 
 Global Options:
   -h, --help        Show this help message
