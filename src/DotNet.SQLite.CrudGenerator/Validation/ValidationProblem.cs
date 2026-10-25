@@ -22,4 +22,13 @@ public sealed record ValidationProblem(string Message, string? Property = null)
     /// <returns>A new <see cref="ValidationProblem"/> instance.</returns>
     public static ValidationProblem ForProperty(string property, string message)
         => new ValidationProblem(message, property);
+
+    /// <summary>
+    /// Returns a human-readable summary of this validation problem, suitable for logging.
+    /// </summary>
+    /// <returns>The message prefixed with the property name when one is set, e.g. <c>Name: Value is required.</c>.</returns>
+    public override string ToString()
+        => string.IsNullOrWhiteSpace(Property)
+            ? Message
+            : $"{Property}: {Message}";
 }
