@@ -112,4 +112,19 @@ public static class CategoryExtensions
             current = parent;
         }
     }
+
+    /// <summary>
+    /// Gets the depth of the category in the hierarchy (number of ancestors; root categories have depth 0).
+    /// </summary>
+    /// <param name="category">The category to get the depth for</param>
+    /// <param name="allCategories">All available categories to search through</param>
+    /// <returns>The number of ancestor categories between this category and its root</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="category"/> or <paramref name="allCategories"/> is <see langword="null"/></exception>
+    public static int GetDepth(this Category category, IEnumerable<Category> allCategories)
+    {
+        ArgumentNullException.ThrowIfNull(category);
+        ArgumentNullException.ThrowIfNull(allCategories);
+
+        return category.GetAncestors(allCategories).Count();
+    }
 }
