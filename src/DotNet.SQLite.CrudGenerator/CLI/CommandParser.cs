@@ -94,7 +94,9 @@ public sealed class CommandParser
                 // Suggest the closest matching command if any
                 var suggestion = FindClosestCommand(commandName);
                 if (suggestion is not null)
+                {
                     Console.Error.WriteLine($"Did you mean '{suggestion}'?");
+                }
 
                 PrintHelp();
                 return 1;
@@ -128,7 +130,11 @@ public sealed class CommandParser
         string? bestMatch = null;
         var bestDist = int.MaxValue;
 
-        foreach (var cmd in _commandFactories.Keys.Concat(_commandInstances.Keys).Distinct(StringComparer.OrdinalIgnoreCase))
+        var candidates = _commandFactories.Keys
+            .Concat(_commandInstances.Keys)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var cmd in candidates)
         {
             var dist = LevenshteinDistance(input.ToLowerInvariant(), cmd.ToLowerInvariant());
             if (dist < bestDist && dist <= maxDistance)
@@ -147,8 +153,15 @@ public sealed class CommandParser
         var m = b.Length;
         var d = new int[n + 1, m + 1];
 
-        for (var i = 0; i <= n; i++) d[i, 0] = i;
-        for (var j = 0; j <= m; j++) d[0, j] = j;
+        for (var i = 0; i <= n; i++)
+        {
+            d[i, 0] = i;
+        }
+
+        for (var j = 0; j <= m; j++)
+        {
+            d[0, j] = j;
+        }
 
         for (var i = 1; i <= n; i++)
         {
