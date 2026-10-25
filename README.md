@@ -363,6 +363,44 @@ Not supported. The mapping is private to `GenerationService`, and there is no at
 
 `MigrationDiffService` (used by the `diff` command) has its own C# to SQLite mapping. For `long`, `short`, `byte`, `float`, `double` and their nullable forms, it expects `INTEGER` or `REAL`, but the migration creates `TEXT`. `diff` therefore reports a type mismatch for these columns even when the database matches the migration.
 
+## Query Builder Generation
+
+`QueryBuilderGenerationService` in `src/DotNet.SQLite.CrudGenerator/Services/QueryBuilderGenerationService.cs` generates a strongly-typed, fluent SQL SELECT builder for an entity type. It wraps raw SQL construction in a readable API so callers can compose filters, sorting, and pagination without hand-writing query strings.
+
+For an entity `Product`, the generated `ProductQueryBuilder` (namespace `DotNet.SQLite.CrudGenerator.Generated`):
+- Targets the table `Products` (entity name plus `s`).
+- Exposes `Select`, `Where`, `WhereNull`, `WhereNotNull`, `OrderBy`, `OrderByDescending`, `Limit`, `Offset`, `Reset`, and `Build`.
+- Adds one `Where<PropertyName>(op, value)` convenience method per readable property, with the C# type mapped to a friendly type name (`string?` for strings, `int?`/`DateTime?` for nullable values, and so on).
+- Returns `Build()` as a `(Sql, Parameters)` tuple, where values are bound as `@pN` parameters rather than interpolated.
+
+Usage:
+
+```csharp
+var service = new QueryBuilderGenerationService("./Generated");
+
+// Writes ./Generated/ProductQueryBuilder.cs and returns its path
+string path = await service.GenerateQueryBuilderAsync(typeof(Product));
+
+// Or get the source text without writing it (useful for previews and tests)
+string source = service.BuildQueryBuilderSource(typeof(Product));
+```
+
+Generated builder call chain:
+
+```csharp
+var (sql, parameters) = new ProductQueryBuilder()
+    .WherePrice(">", 10m)
+    .WhereNotNull("Category")
+    .OrderByDescending("Price")
+    .Limit(20)
+    .Offset(40)
+    .Build();
+```
+
+Notes:
+- Only values are parameterised. Column names and SQL operators passed to `Where`, `OrderBy`, and `Select` are inserted as-is, so they must come from trusted code, not user input.
+- `Limit` and `Offset` reject negative values with `ArgumentOutOfRangeException`.
+
 ## Data Export
 
 The `DataExportService` class in `src/DotNet.SQLite.CrudGenerator/Services/DataExportService.cs` exports entity collections to a variety of text formats. It is a thin facade over the formatters in `src/DotNet.SQLite.CrudGenerator/Formatters` and supports streaming output to files and streams.
