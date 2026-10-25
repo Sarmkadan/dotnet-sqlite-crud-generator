@@ -5,6 +5,7 @@
 // =============================================================================
 
 using System.Collections.Concurrent;
+using System.Data;
 using DotNet.SQLite.CrudGenerator.Configuration;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
@@ -67,7 +68,9 @@ public sealed class ConnectionPool : IConnectionPool
         ILogger<ConnectionPool> logger)
     {
         if (string.IsNullOrWhiteSpace(connectionString))
+        {
             throw new ArgumentException("Connection string cannot be null or empty.", nameof(connectionString));
+        }
 
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(logger);
@@ -111,11 +114,15 @@ public sealed class ConnectionPool : IConnectionPool
             {
                 connection = entry.Connection;
 
-                if (connection.State != System.Data.ConnectionState.Open)
+                if (connection.State != ConnectionState.Open)
+                {
                     await connection.OpenAsync(linkedCts.Token);
+                }
 
                 if (_config.EnableDiagnostics)
+                {
                     _logger.LogDebug("Reusing idle connection from pool. Available={Count}", _available.Count);
+                }
             }
             else
             {
@@ -124,7 +131,9 @@ public sealed class ConnectionPool : IConnectionPool
                 Interlocked.Increment(ref _totalConnections);
 
                 if (_config.EnableDiagnostics)
+                {
                     _logger.LogDebug("Opened new connection. Total={Total}", _totalConnections);
+                }
             }
 
             Interlocked.Increment(ref _acquireCount);
@@ -162,12 +171,17 @@ public sealed class ConnectionPool : IConnectionPool
         _poolSemaphore.Release();
 
         if (_config.EnableDiagnostics)
+        {
             _logger.LogDebug("Connection returned to pool. Available={Count}", _available.Count);
+        }
     }
 
     private void RunCleanup(object? state)
     {
-        if (_disposed) return;
+        if (_disposed)
+        {
+            return;
+        }
 
         // Drain the queue so we can inspect each entry atomically.
         var snapshot = new List<PoolEntry>();
@@ -198,15 +212,20 @@ public sealed class ConnectionPool : IConnectionPool
         }
 
         if (evicted > 0)
+        {
             _logger.LogInformation(
                 "Connection pool cleanup evicted {Evicted} idle connection(s). Remaining={Kept}",
                 evicted, kept);
+        }
     }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
+        if (_disposed)
+        {
+            return;
+        }
         _disposed = true;
 
         await _disposeCts.CancelAsync();
@@ -261,7 +280,10 @@ public sealed class PooledConnection : IAsyncDisposable, IDisposable
     /// <summary>Returns the connection to the pool synchronously.</summary>
     public void Dispose()
     {
-        if (_disposed) return;
+        if (_disposed)
+        {
+            return;
+        }
         _disposed = true;
         _pool.Return(Connection);
     }
