@@ -99,6 +99,29 @@ public static class BulkTransferOptionsExtensions
 	}
 
 	/// <summary>
+	/// Enables progress reporting and sets how often progress is reported.
+	/// </summary>
+	/// <param name="options">The options to configure. Cannot be <see langword="null"/>.</param>
+	/// <param name="reportingInterval">Number of processed entities between progress reports. Must be positive.</param>
+	/// <returns>The configured options for method chaining.</returns>
+	/// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
+	/// <exception cref="ArgumentOutOfRangeException"><paramref name="reportingInterval"/> is not positive.</exception>
+	public static BulkTransferOptions WithProgressReporting(
+		this BulkTransferOptions options,
+		int reportingInterval)
+	{
+		ArgumentNullException.ThrowIfNull(options);
+		if (reportingInterval <= 0)
+		{
+			throw new ArgumentOutOfRangeException(nameof(reportingInterval), "Reporting interval must be positive.");
+		}
+
+		options.EnableProgressReporting = true;
+		options.ProgressReportingInterval = reportingInterval;
+		return options;
+	}
+
+	/// <summary>
 	/// Enables checkpointing with the specified checkpoint file path.
 	/// </summary>
 	/// <param name="options">The options to configure. Cannot be <see langword="null"/>.</param>
