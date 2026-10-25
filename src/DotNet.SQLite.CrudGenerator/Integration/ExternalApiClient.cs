@@ -4,6 +4,7 @@
 // CTO & Software Architect
 // =============================================================================
 
+using System.Text;
 using System.Text.Json;
 
 namespace DotNet.SQLite.CrudGenerator.Integration;
@@ -98,7 +99,7 @@ public sealed class ExternalApiClient
         {
             var url = CombineUrl(endpoint);
             var json = JsonSerializer.Serialize(data);
-            var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            var content = new StringContent(json, Encoding.UTF8, "application/json");
 
             var response = await _executor.PutAsync(url, content);
 
