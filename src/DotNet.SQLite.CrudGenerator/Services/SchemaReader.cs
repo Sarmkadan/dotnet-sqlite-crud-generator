@@ -43,10 +43,12 @@ public sealed class SchemaReader
     /// <returns>A list of table names in the database.</returns>
     public async Task<IReadOnlyList<string>> GetTableNamesAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Ensure connection is open
         if (_connection.State != ConnectionState.Open)
         {
-            await _connection.OpenAsync();
+            await _connection.OpenAsync(cancellationToken);
         }
 
         var tableNames = new List<string>();
@@ -87,10 +89,12 @@ public sealed class SchemaReader
         if (string.IsNullOrWhiteSpace(tableName))
             throw new ArgumentException("Table name cannot be null, empty, or whitespace.", nameof(tableName));
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Ensure connection is open
         if (_connection.State != ConnectionState.Open)
         {
-            await _connection.OpenAsync();
+            await _connection.OpenAsync(cancellationToken);
         }
 
         var schema = new Dictionary<string, ColumnSchema>(StringComparer.OrdinalIgnoreCase);
@@ -158,6 +162,9 @@ public sealed class SchemaReader
 
         foreach (var tableName in tableNames)
         {
+            // Stop between tables so a cancelled request does not keep issuing PRAGMAs.
+            cancellationToken.ThrowIfCancellationRequested();
+
             var schema = await GetTableSchemaAsync(tableName, cancellationToken);
             allSchemas[tableName] = schema;
         }
@@ -183,10 +190,12 @@ public sealed class SchemaReader
         if (string.IsNullOrWhiteSpace(tableName))
             throw new ArgumentException("Table name cannot be null, empty, or whitespace.", nameof(tableName));
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Ensure connection is open
         if (_connection.State != ConnectionState.Open)
         {
-            await _connection.OpenAsync();
+            await _connection.OpenAsync(cancellationToken);
         }
 
         await using var command = _connection.CreateCommand();

@@ -48,13 +48,19 @@ public sealed class SchemaReaderTests : IDisposable
     private class FakeLogger : ILogger<SchemaReader>
     {
         public IList<string> LogMessages { get; } = new List<string>();
+
+        /// <summary>Optional callback invoked for every logged message (used to cancel mid-run).</summary>
+        public Action<string>? OnLog { get; set; }
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => NullDisposable.Instance;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             if (formatter != null)
             {
-                LogMessages.Add($"{logLevel}: {formatter(state, exception)}");
+                var message = $"{logLevel}: {formatter(state, exception)}";
+                LogMessages.Add(message);
+                OnLog?.Invoke(message);
             }
         }
 
@@ -338,6 +344,111 @@ public sealed class SchemaReaderTests : IDisposable
         // The logging scope should include DatabasePath
         fakeLogger.LogMessages.Should().Contain(m => m.Contains("TestTable")); // TableName in scope
         // We can't easily assert the scope structure, but we know it's being used from the implementation
+    }
+
+    // ---------- Cancellation ----------
+
+    /// <summary>
+    /// Verifies that GetTableNamesAsync throws OperationCanceledException for a pre-cancelled token
+    /// without opening the connection, and that the connection is disposed by its owner.
+    /// </summary>
+    [Fact]
+    public async Task GetTableNamesAsync_ThrowsOperationCanceled_WhenTokenPreCancelled()
+    {
+        await AssertPreCancelledCallThrowsAndConnectionDisposedAsync((sut, ct) => sut.GetTableNamesAsync(ct));
+    }
+
+    /// <summary>
+    /// Verifies that GetTableSchemaAsync throws OperationCanceledException for a pre-cancelled token
+    /// without opening the connection, and that the connection is disposed by its owner.
+    /// </summary>
+    [Fact]
+    public async Task GetTableSchemaAsync_ThrowsOperationCanceled_WhenTokenPreCancelled()
+    {
+        await AssertPreCancelledCallThrowsAndConnectionDisposedAsync((sut, ct) => sut.GetTableSchemaAsync("TestTable", ct));
+    }
+
+    /// <summary>
+    /// Verifies that GetAllSchemasAsync throws OperationCanceledException for a pre-cancelled token
+    /// without opening the connection, and that the connection is disposed by its owner.
+    /// </summary>
+    [Fact]
+    public async Task GetAllSchemasAsync_ThrowsOperationCanceled_WhenTokenPreCancelled()
+    {
+        await AssertPreCancelledCallThrowsAndConnectionDisposedAsync((sut, ct) => sut.GetAllSchemasAsync(ct));
+    }
+
+    /// <summary>
+    /// Verifies that TableExistsAsync throws OperationCanceledException for a pre-cancelled token
+    /// without opening the connection, and that the connection is disposed by its owner.
+    /// </summary>
+    [Fact]
+    public async Task TableExistsAsync_ThrowsOperationCanceled_WhenTokenPreCancelled()
+    {
+        await AssertPreCancelledCallThrowsAndConnectionDisposedAsync((sut, ct) => sut.TableExistsAsync("TestTable", ct));
+    }
+
+    /// <summary>
+    /// Verifies that GetAllSchemasAsync checks the token between tables: cancelling after the first
+    /// table is read stops the run before the second table's PRAGMA is executed.
+    /// </summary>
+    [Fact]
+    public async Task GetAllSchemasAsync_StopsBetweenTables_WhenCancelledMidRun()
+    {
+        // Arrange
+        await _connection.OpenAsync();
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = @"
+            CREATE TABLE FirstTable (Id INTEGER);
+            CREATE TABLE SecondTable (Id INTEGER);
+        ";
+        await cmd.ExecuteNonQueryAsync();
+
+        using var cts = new CancellationTokenSource();
+        var fakeLogger = new FakeLogger
+        {
+            // Cancel as soon as the first table's schema has been read.
+            OnLog = message =>
+            {
+                if (message.Contains("Retrieved schema for table 'FirstTable'"))
+                {
+                    cts.Cancel();
+                }
+            }
+        };
+        var sutWithLogger = new SchemaReader(_connection, fakeLogger);
+
+        // Act
+        var act = () => sutWithLogger.GetAllSchemasAsync(cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        fakeLogger.LogMessages.Should().Contain(m => m.Contains("Executing PRAGMA table_info for table: FirstTable"));
+        fakeLogger.LogMessages.Should().NotContain(m => m.Contains("SecondTable"));
+    }
+
+    /// <summary>
+    /// Shared assertion: runs a read method with a pre-cancelled token on a connection owned by the test,
+    /// expects OperationCanceledException, confirms the connection was never opened, and disposes it.
+    /// </summary>
+    private static async Task AssertPreCancelledCallThrowsAndConnectionDisposedAsync(Func<SchemaReader, CancellationToken, Task> call)
+    {
+        // Arrange - the test owns the connection, so it is responsible for disposing it.
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        var sut = new SchemaReader(connection);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        // Act
+        var act = () => call(sut, cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        connection.State.Should().Be(ConnectionState.Closed, "a pre-cancelled call must not open the connection");
+
+        connection.Dispose();
+        connection.State.Should().Be(ConnectionState.Closed, "the connection should be closed once disposed");
     }
 
     // ---------- Integration Tests for SchemaReader ----------
