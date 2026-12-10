@@ -39,7 +39,7 @@ public sealed class RateLimitingMiddleware : IPipelineStep
         var clientId = GetClientIdentity(request);
         var bucket = GetOrCreateBucket(clientId);
 
-        if (!bucket.IsAllowed())
+        if (!bucket.TryAcquire(out var retryAfter))
         {
             return new PipelineStepResult
             {
@@ -49,12 +49,11 @@ public sealed class RateLimitingMiddleware : IPipelineStep
                 {
                     error = "Too many requests",
                     code = "RATE_LIMIT_EXCEEDED",
-                    retryAfterSeconds = (int)bucket.GetRetryAfter().TotalSeconds
+                    retryAfterSeconds = (int)Math.Ceiling(retryAfter.TotalSeconds)
                 }
             };
         }
 
-        bucket.RecordRequest();
         return await next(request);
     }
 
@@ -106,34 +105,119 @@ public sealed class RateLimitBucket
 {
     private readonly int _maxRequests;
     private readonly TimeSpan _timeWindow;
-    private Queue<DateTime> _requestTimes = new();
+    private readonly Lock _gate = new();
+    private readonly Queue<DateTime> _requestTimes = new();
+    private DateTime _resetTime;
 
-    public DateTime ResetTime { get; private set; }
-    public int RequestCount => _requestTimes.Count;
+    /// <summary>
+    /// Gets the UTC time at which the window resets, i.e. the last recorded request plus the time window.
+    /// </summary>
+    public DateTime ResetTime
+    {
+        get
+        {
+            lock (_gate)
+                return _resetTime;
+        }
+    }
+
+    /// <summary>
+    /// Gets the number of requests recorded within the current time window.
+    /// </summary>
+    public int RequestCount
+    {
+        get
+        {
+            lock (_gate)
+                return _requestTimes.Count;
+        }
+    }
 
     public RateLimitBucket(int maxRequests, TimeSpan timeWindow)
     {
         _maxRequests = maxRequests;
         _timeWindow = timeWindow;
-        ResetTime = DateTime.UtcNow.Add(timeWindow);
+        _resetTime = DateTime.UtcNow.Add(timeWindow);
     }
 
+    /// <summary>
+    /// Atomically checks the limit and, if a slot is free, records the request.
+    /// </summary>
+    /// <param name="retryAfter">
+    /// When the request is rejected, the time until the oldest request leaves the window; otherwise <see cref="TimeSpan.Zero"/>.
+    /// </param>
+    /// <returns><c>true</c> if the request was admitted and recorded; otherwise <c>false</c>.</returns>
+    public bool TryAcquire(out TimeSpan retryAfter)
+    {
+        lock (_gate)
+        {
+            CleanupExpiredRequests();
+            if (_requestTimes.Count < _maxRequests)
+            {
+                RecordRequestLocked();
+                retryAfter = TimeSpan.Zero;
+                return true;
+            }
+
+            retryAfter = GetRetryAfterLocked();
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Atomically checks the limit and, if a slot is free, records the request.
+    /// </summary>
+    /// <returns><c>true</c> if the request was admitted and recorded; otherwise <c>false</c>.</returns>
+    public bool TryAcquire() => TryAcquire(out _);
+
+    /// <summary>
+    /// Checks whether a request would currently be admitted. Does not record a request;
+    /// use <see cref="TryAcquire()"/> to check and record in one step.
+    /// </summary>
     public bool IsAllowed()
     {
-        CleanupExpiredRequests();
-        return _requestTimes.Count < _maxRequests;
+        lock (_gate)
+        {
+            CleanupExpiredRequests();
+            return _requestTimes.Count < _maxRequests;
+        }
     }
 
+    /// <summary>
+    /// Records a request unconditionally, without checking the limit.
+    /// Prefer <see cref="TryAcquire()"/>, which enforces the limit atomically.
+    /// </summary>
     public void RecordRequest()
     {
-        CleanupExpiredRequests();
-        _requestTimes.Enqueue(DateTime.UtcNow);
-        ResetTime = DateTime.UtcNow.Add(_timeWindow);
+        lock (_gate)
+        {
+            CleanupExpiredRequests();
+            RecordRequestLocked();
+        }
     }
 
+    /// <summary>
+    /// Gets the time until the oldest recorded request leaves the window.
+    /// </summary>
+    /// <returns>A non-negative <see cref="TimeSpan"/>; zero when no requests are recorded or the window has already elapsed.</returns>
     public TimeSpan GetRetryAfter()
     {
-        CleanupExpiredRequests();
+        lock (_gate)
+        {
+            CleanupExpiredRequests();
+            return GetRetryAfterLocked();
+        }
+    }
+
+    private void RecordRequestLocked()
+    {
+        var now = DateTime.UtcNow;
+        _requestTimes.Enqueue(now);
+        _resetTime = now.Add(_timeWindow);
+    }
+
+    private TimeSpan GetRetryAfterLocked()
+    {
         if (_requestTimes.Count == 0)
             return TimeSpan.Zero;
 
