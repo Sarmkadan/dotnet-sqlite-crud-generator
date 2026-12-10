@@ -4,6 +4,7 @@
 // CTO & Software Architect
 // =============================================================================
 
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 
@@ -62,7 +63,7 @@ public sealed class CsvFormatter : IFormatter
             // Add data rows
             foreach (var item in itemList)
             {
-                var values = properties.Select(p => EscapeValue(p.GetValue(item)?.ToString() ?? string.Empty));
+                var values = properties.Select(p => EscapeValue(FormatValue(p.GetValue(item))));
                 sb.AppendLine(string.Join(_delimiter, values));
             }
 
@@ -88,14 +89,11 @@ public sealed class CsvFormatter : IFormatter
     {
         try
         {
-            var lines = csv.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length < 2)
+            var records = ReadRecords(csv);
+            if (records.Count < 2)
                 return null;
 
-            var headers = ParseLine(lines[0]);
-            var values = ParseLine(lines[1]);
-
-            return MapToObject<T>(headers, values);
+            return MapToObject<T>(records[0], records[1]);
         }
         catch (Exception ex)
         {
@@ -107,17 +105,16 @@ public sealed class CsvFormatter : IFormatter
     {
         try
         {
-            var lines = csv.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length == 0)
+            var records = ReadRecords(csv);
+            if (records.Count == 0)
                 return null;
 
-            var headers = ParseLine(lines[0]);
+            var headers = records[0];
             var items = new List<T>();
 
-            for (int i = _includeHeaders ? 1 : 0; i < lines.Length; i++)
+            for (int i = _includeHeaders ? 1 : 0; i < records.Count; i++)
             {
-                var values = ParseLine(lines[i]);
-                var item = MapToObject<T>(headers, values);
+                var item = MapToObject<T>(headers, records[i]);
                 if (item is not null)
                     items.Add(item);
             }
@@ -130,12 +127,24 @@ public sealed class CsvFormatter : IFormatter
         }
     }
 
+    private static string FormatValue(object? value)
+    {
+        return value switch
+        {
+            null => string.Empty,
+            DateTime dateTime => dateTime.ToString("O", CultureInfo.InvariantCulture),
+            DateTimeOffset dateTimeOffset => dateTimeOffset.ToString("O", CultureInfo.InvariantCulture),
+            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+            _ => value.ToString() ?? string.Empty
+        };
+    }
+
     private string EscapeValue(string? value)
     {
         if (string.IsNullOrEmpty(value))
             return string.Empty;
 
-        if (value.Contains(_delimiter) || value.Contains("\"") || value.Contains("\n"))
+        if (value.Contains(_delimiter) || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
         {
             return _quote + value.Replace("\"", "\"\"") + _quote;
         }
@@ -143,41 +152,99 @@ public sealed class CsvFormatter : IFormatter
         return value;
     }
 
-    private List<string> ParseLine(string line)
+    /// <summary>
+    /// Single-pass RFC 4180 reader. Delimiters and line breaks inside quoted fields are
+    /// part of the field value; blank lines outside quotes are skipped.
+    /// </summary>
+    private List<List<string>> ReadRecords(string text)
     {
-        var values = new List<string>();
-        var current = new StringBuilder();
+        var records = new List<List<string>>();
+        var fields = new List<string>();
+        var field = new StringBuilder();
         var inQuotes = false;
+        var recordHasQuote = false;
 
-        for (int i = 0; i < line.Length; i++)
+        void EndRecord()
         {
-            var ch = line[i];
+            fields.Add(field.ToString());
+            records.Add(new List<string>(fields));
+            fields.Clear();
+            field.Clear();
+            recordHasQuote = false;
+        }
 
-            if (ch == '"')
+        var i = 0;
+        while (i < text.Length)
+        {
+            var ch = text[i];
+
+            if (inQuotes)
             {
-                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+                if (ch == '"')
                 {
-                    current.Append('"');
-                    i++;
+                    if (i + 1 < text.Length && text[i + 1] == '"')
+                    {
+                        field.Append('"');
+                        i += 2;
+                        continue;
+                    }
+
+                    inQuotes = false;
                 }
                 else
                 {
-                    inQuotes = !inQuotes;
+                    field.Append(ch);
                 }
+
+                i++;
+                continue;
             }
-            else if (ch.ToString() == _delimiter && !inQuotes)
+
+            if (ch == '"')
             {
-                values.Add(current.ToString());
-                current.Clear();
+                inQuotes = true;
+                recordHasQuote = true;
+                i++;
+            }
+            else if (_delimiter.Length > 0
+                && i + _delimiter.Length <= text.Length
+                && string.CompareOrdinal(text, i, _delimiter, 0, _delimiter.Length) == 0)
+            {
+                fields.Add(field.ToString());
+                field.Clear();
+                i += _delimiter.Length;
+            }
+            else if (ch == '\r' || ch == '\n')
+            {
+                i += ch == '\r' && i + 1 < text.Length && text[i + 1] == '\n' ? 2 : 1;
+
+                if (fields.Count > 0 || field.Length > 0 || recordHasQuote)
+                    EndRecord();
             }
             else
             {
-                current.Append(ch);
+                field.Append(ch);
+                i++;
             }
         }
 
-        values.Add(current.ToString());
-        return values;
+        if (fields.Count > 0 || field.Length > 0 || recordHasQuote)
+            EndRecord();
+
+        return records;
+    }
+
+    private static object? ConvertValue(string value, Type targetType)
+    {
+        var underlying = Nullable.GetUnderlyingType(targetType) ?? targetType;
+
+        if (underlying == typeof(DateTime))
+            return DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+
+        if (underlying == typeof(DateTimeOffset))
+            return DateTimeOffset.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.None);
+
+        return Convert.ChangeType(value, targetType, CultureInfo.InvariantCulture);
     }
 
     private T? MapToObject<T>(List<string> headers, List<string> values) where T : class
@@ -195,7 +262,7 @@ public sealed class CsvFormatter : IFormatter
             {
                 try
                 {
-                    var value = Convert.ChangeType(values[i], property.PropertyType);
+                    var value = ConvertValue(values[i], property.PropertyType);
                     property.SetValue(obj, value);
                 }
                 catch
