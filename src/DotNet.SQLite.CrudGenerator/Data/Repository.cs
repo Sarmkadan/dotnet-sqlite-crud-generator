@@ -408,8 +408,7 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
         if (affected == 0)
         {
             _logger?.LogWarning("Entity {EntityType} with ID {EntityId} not found for update in table {TableName}", typeof(T).Name, id, _tableName);
-            // Fix: Safe casting of potentially null id value
-            throw RepositoryException.EntityNotFound(typeof(T).Name, id is null ? 0 : Convert.ToInt32(id));
+            throw RepositoryException.EntityNotFound(typeof(T).Name, id);
         }
 
         lock (_cacheLock)
@@ -520,7 +519,7 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
              .ToList());
 
     protected virtual object? GetPropertyValue(T entity, PropertyInfo property) =>
-        property.PropertyType == typeof(DateTime)
+        (Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType) == typeof(DateTime)
             ? ((DateTime?)property.GetValue(entity))?.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
             : property.GetValue(entity);
 
@@ -556,8 +555,29 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
             if (targetType == typeof(DateTime))
                 value = DateTime.Parse(value.ToString() ?? "", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind);
 
-            property.SetValue(entity, Convert.ChangeType(value, targetType));
+            property.SetValue(entity, ConvertFromStorage(value, targetType));
         }
         return entity;
+    }
+
+    /// <summary>
+    /// Converts a raw SQLite value to the CLR type of a property.
+    /// </summary>
+    private static object ConvertFromStorage(object value, Type targetType)
+    {
+        if (targetType.IsEnum)
+            return value is string name
+                ? Enum.Parse(targetType, name)
+                : Enum.ToObject(targetType, Convert.ToInt64(value));
+
+        if (targetType == typeof(Guid))
+            return value is byte[] bytes
+                ? new Guid(bytes)
+                : Guid.Parse(value.ToString() ?? string.Empty);
+
+        if (targetType == typeof(DateTimeOffset))
+            return DateTimeOffset.Parse(value.ToString() ?? string.Empty, System.Globalization.CultureInfo.InvariantCulture);
+
+        return Convert.ChangeType(value, targetType);
     }
 }

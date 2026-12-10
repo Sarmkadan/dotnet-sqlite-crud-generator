@@ -38,6 +38,21 @@ public sealed class RepositoryException : DotnetSqliteCrudGeneratorException
     }
 
     /// <summary>
+    /// Creates a repository exception with entity context for a key of any type.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="EntityId"/> is set only when <paramref name="entityId"/> is an <see cref="int"/>.
+    /// </remarks>
+    public static RepositoryException EntityNotFound(string entityType, object? entityId)
+    {
+        return new RepositoryException($"Entity of type '{entityType}' with ID {entityId} was not found.")
+        {
+            EntityType = entityType,
+            EntityId = entityId is int numericId ? numericId : null
+        };
+    }
+
+    /// <summary>
     /// Creates a repository exception for duplicate key violations.
     /// </summary>
     public static RepositoryException DuplicateKey(string entityType, string property, object value)
