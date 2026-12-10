@@ -4,8 +4,10 @@
 // CTO & Software Architect
 // =============================================================================
 
+using System.Reflection;
 using Microsoft.Data.Sqlite;
 using DotNet.SQLite.CrudGenerator.Data;
+using DotNet.SQLite.CrudGenerator.Exceptions;
 using DotNet.SQLite.CrudGenerator.Models;
 using FluentAssertions;
 using FluentAssertions.Primitives; // Added
@@ -207,5 +209,113 @@ public sealed class RepositoryIntegrationTests : IDisposable
 
         // Assert
         products.Should().HaveCount(2);
+    }
+
+    /// <summary>
+    /// Verifies that adding a batch inserts every entity and returns each one with its generated Id.
+    /// </summary>
+    [Fact]
+    public async Task AddRangeAsync_InsertsAllEntitiesAndReturnsThemWithIds()
+    {
+        // Arrange
+        var products = new[] { NewProduct("RG-001"), NewProduct("RG-002"), NewProduct("RG-003") };
+
+        // Act
+        var results = (await _productRepository.AddRangeAsync(products)).ToList();
+
+        // Assert
+        results.Should().HaveCount(3);
+        results.Select(p => p.Id).Should().OnlyContain(id => id > 0).And.OnlyHaveUniqueItems();
+        results.Select(p => p.Sku).Should().BeEquivalentTo(new[] { "RG-001", "RG-002", "RG-003" });
+        (await CountProductsAsync()).Should().Be(3);
+    }
+
+    /// <summary>
+    /// Verifies that a UNIQUE violation in the middle of a batch rolls back the rows already inserted
+    /// and reports the entity that actually failed, not the first entity in the batch.
+    /// </summary>
+    [Fact]
+    public async Task AddRangeAsync_UniqueViolationInMiddle_RollsBackAllRowsAndReportsFailingEntity()
+    {
+        // Arrange: the second "DUP-B" (index 3) is the one that violates UNIQUE(Sku)
+        var products = new[] { NewProduct("DUP-A"), NewProduct("DUP-B"), NewProduct("DUP-C"), NewProduct("DUP-B"), NewProduct("DUP-D") };
+
+        // Act
+        Func<Task> act = () => _productRepository.AddRangeAsync(products);
+
+        // Assert
+        var assertion = await act.Should().ThrowAsync<RepositoryException>();
+        assertion.Which.Message.Should().Contain("SKU=DUP-B").And.NotContain("SKU=DUP-A");
+        (await CountProductsAsync()).Should().Be(0);
+
+        // The connection must not be left inside a transaction: a later single insert still succeeds.
+        await _productRepository.AddAsync(NewProduct("AFTER"));
+        (await CountProductsAsync()).Should().Be(1);
+    }
+
+    /// <summary>
+    /// Verifies that cancelling while a batch is being written rolls back the rows inserted before the cancellation.
+    /// </summary>
+    [Fact]
+    public async Task AddRangeAsync_CancelledMidBatch_RollsBackInsertedRows()
+    {
+        // Arrange: cancellation is requested while the second entity is being bound, after the first insert
+        using var cancellation = new CancellationTokenSource();
+        var products = new[] { NewProduct("CX-001"), NewProduct("CX-002"), NewProduct("CX-003") };
+        var repository = new CancelAtEntityProductRepository(_databaseConnection, cancellation, products[1]);
+
+        // Act
+        Func<Task> act = () => repository.AddRangeAsync(products, cancellation.Token);
+
+        // Assert
+        var assertion = await act.Should().ThrowAsync<RepositoryException>();
+        assertion.Which.InnerException.Should().BeAssignableTo<OperationCanceledException>();
+        (await CountProductsAsync()).Should().Be(0);
+    }
+
+    private static Product NewProduct(string sku) => new()
+    {
+        Name = $"Product {sku}",
+        Sku = sku,
+        CategoryId = 1,
+        Price = 1m,
+        Cost = 1m,
+        StockQuantity = 1,
+        ReorderLevel = 1,
+        IsActive = true,
+        CreatedAt = DateTime.UtcNow,
+        UpdatedAt = DateTime.UtcNow
+    };
+
+    private async Task<long> CountProductsAsync()
+    {
+        using var command = _databaseConnection.Connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM Products";
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>
+    /// Product repository that requests cancellation when the given entity is bound for insert,
+    /// letting tests cancel a batch between two inserts.
+    /// </summary>
+    private sealed class CancelAtEntityProductRepository : Repository<Product, int>
+    {
+        private readonly CancellationTokenSource _cancellation;
+        private readonly Product _cancelAt;
+
+        public CancelAtEntityProductRepository(DatabaseConnection database, CancellationTokenSource cancellation, Product cancelAt)
+            : base(database)
+        {
+            _cancellation = cancellation;
+            _cancelAt = cancelAt;
+        }
+
+        protected override object? GetPropertyValue(Product entity, PropertyInfo property)
+        {
+            if (ReferenceEquals(entity, _cancelAt))
+                _cancellation.Cancel();
+
+            return base.GetPropertyValue(entity, property);
+        }
     }
 }

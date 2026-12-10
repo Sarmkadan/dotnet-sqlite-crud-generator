@@ -298,17 +298,20 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
 
         await _database.OpenAsync(cancellationToken);
 
+        T? currentEntity = null;
+
         try
         {
             // Begin transaction for the entire batch
-            using var transaction = _database.Connection.BeginTransaction();
+            await using var transaction = (SqliteTransaction)await _database.Connection.BeginTransactionAsync(cancellationToken);
 
             // Build parameterized insert command once
             var columns = GetProperties();
             var columnNames = string.Join(ColumnSeparator, columns.Select(p => p.Name));
             var placeholders = string.Join(ColumnSeparator, columns.Select((_, i) => $"{PositionalParameterPrefix}{i}"));
 
-            var command = _database.Connection.CreateCommand();
+            using var command = _database.Connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = string.Format(SqlConstants.QueryTemplates.InsertIntoTableReturning, _tableName, columnNames, placeholders);
 
             // Add parameters once
@@ -322,6 +325,8 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
             // Insert all entities in the transaction
             foreach (var entity in entityList)
             {
+                currentEntity = entity;
+
                 // Set parameter values
                 for (int i = 0; i < columns.Count; i++)
                 {
@@ -337,7 +342,7 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
                 }
             }
 
-            transaction.Commit();
+            await transaction.CommitAsync(cancellationToken);
             lock (_cacheLock)
             {
                 foreach (var insertedEntity in results)
@@ -353,7 +358,8 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
         catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteConstraintErrorCode)
         {
             _logger?.LogWarning(ex, "Duplicate key error while adding batch of entities {EntityType} to table {TableName}", typeof(T).Name, _tableName);
-            throw RepositoryException.DuplicateKey(typeof(T).Name, UnknownKeyValue, entityList.FirstOrDefault() ?? entityList.First());
+            // Constraint errors are only raised while executing an insert, so currentEntity is always set here.
+            throw RepositoryException.DuplicateKey(typeof(T).Name, UnknownKeyValue, currentEntity!);
         }
         catch (SqliteException ex)
         {
