@@ -59,23 +59,23 @@ public sealed class GenerateCommand : ICommand
                 if (_verbose)
                     Console.WriteLine($"Processing model: {model.Name}");
 
-                var repositoryCode = await generationService.GenerateRepositoryInterfaceAsync(model);
-                var serviceCode = await generationService.GenerateRepositoryInterfaceAsync(model); // NOTE: GenerationService doesn't have GenerateServiceAsync!
-
-                WriteFile(Path.Combine(_outputDirectory, $"{model.Name}Repository.cs"), repositoryCode);
-                WriteFile(Path.Combine(_outputDirectory, $"{model.Name}Service.cs"), serviceCode);
+                // GenerationService methods write their own files and return the path they wrote.
+                var writtenPaths = new List<string>
+                {
+                    await generationService.GenerateRepositoryInterfaceAsync(model),
+                    await generationService.GenerateRepositoryImplementationAsync(model)
+                };
 
                 if (_generateGrpc)
-                {
-                    var grpcCode = await generationService.GenerateGrpcServiceAsync(model);
-                    WriteFile(Path.Combine(_outputDirectory, $"{model.Name}.proto"), grpcCode);
-                }
+                    writtenPaths.Add(await generationService.GenerateGrpcServiceAsync(model));
 
                 if (_generateMigrations)
+                    writtenPaths.Add(await generationService.GenerateMigrationAsync(model, $"Create{model.Name}"));
+
+                if (_verbose)
                 {
-                    var migrationCode = await generationService.GenerateMigrationAsync(model, $"Create{model.Name}");
-                    var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-                    WriteFile(Path.Combine(_outputDirectory, $"{timestamp}_Create{model.Name}.sql"), migrationCode);
+                    foreach (var path in writtenPaths)
+                        Console.WriteLine($"  Wrote: {path}");
                 }
 
                 Console.WriteLine($"✓ Generated for model: {model.Name}");
@@ -157,18 +157,6 @@ public sealed class GenerateCommand : ICommand
             .ToList();
 
         return types;
-    }
-
-    private readonly CodeWriter _codeWriter = new();
-
-    private void WriteFile(string path, string content)
-    {
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
-
-        // Using synchronous Write method for simplicity in CLI context
-        _codeWriter.Write(path, content);
     }
 
     private void PrintHelp()
