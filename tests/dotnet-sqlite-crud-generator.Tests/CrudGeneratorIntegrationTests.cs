@@ -13,6 +13,8 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using DotNet.SQLite.CrudGenerator.Attributes;
+using DotNet.SQLite.CrudGenerator.Models;
 using DotNet.SQLite.CrudGenerator.Services;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
@@ -162,6 +164,50 @@ namespace DotNet.SQLite.CrudGenerator.Tests
         }
 
         /// <summary>
+        /// Tests that the generated soft-delete repository implementation compiles together with its interface.
+        /// </summary>
+        [Fact]
+        public async Task GenerateRepositoryImplementation_SoftDeleteEnabled_CompilesWithInterface()
+        {
+            // Arrange
+            var softDeleteService = new GenerationService(_testOutputPath, new SoftDeleteOptions { Enabled = true });
+
+            // Act
+            var interfacePath = await softDeleteService.GenerateRepositoryInterfaceAsync(typeof(IntegrationModels.SoftDeletableProduct));
+            var implementationPath = await softDeleteService.GenerateRepositoryImplementationAsync(typeof(IntegrationModels.SoftDeletableProduct));
+
+            // Assert
+            var implementationContent = await File.ReadAllTextAsync(implementationPath);
+            implementationContent.Should().Contain("WHERE IsDeleted = @active");
+            implementationContent.Should().NotContain("EF.Property");
+            implementationContent.Should().NotContain("_softDeleteOptions");
+            implementationContent.Should().NotContain("\\\"");
+
+            await VerifyGeneratedCodeCompilesAsync(new[] { interfacePath, implementationPath });
+        }
+
+        /// <summary>
+        /// Tests that the generated composite-key repository implementation compiles together with its interface.
+        /// </summary>
+        [Fact]
+        public async Task GenerateRepositoryImplementation_CompositeKey_CompilesWithInterface()
+        {
+            // Arrange - UserRole has a (Guid, Guid) composite key
+
+            // Act
+            var interfacePath = await _generationService.GenerateRepositoryInterfaceAsync(typeof(IntegrationModels.UserRole));
+            var implementationPath = await _generationService.GenerateRepositoryImplementationAsync(typeof(IntegrationModels.UserRole));
+
+            // Assert
+            var implementationContent = await File.ReadAllTextAsync(implementationPath);
+            implementationContent.Should().Contain("Repository<UserRole, (Guid, Guid)>");
+            implementationContent.Should().Contain("GetByIdAsync((Guid, Guid) id, CancellationToken cancellationToken = default)");
+            implementationContent.Should().NotContain("\\\"");
+
+            await VerifyGeneratedCodeCompilesAsync(new[] { interfacePath, implementationPath });
+        }
+
+        /// <summary>
         /// Creates a test SQLite database with Customers and Orders tables.
         /// </summary>
         private async Task CreateTestDatabaseAsync()
@@ -227,44 +273,21 @@ namespace DotNet.SQLite.CrudGenerator.Tests
             }
 
             // Create a compilation with necessary references
-            var references = new List<MetadataReference>
-            {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(System.Threading.CancellationToken).Assembly.Location), // System.Threading
-                MetadataReference.CreateFromFile(typeof(System.Threading.Tasks.Task).Assembly.Location), // System.Threading.Tasks
-                MetadataReference.CreateFromFile(typeof(System.Collections.Generic.IEnumerable<>).Assembly.Location), // System.Collections.Generic
-                MetadataReference.CreateFromFile(typeof(System.Runtime.GCSettings).Assembly.Location), // System.Runtime
-            };
+            // Reference the full shared framework (System.Runtime, System.Data.Common, ...) so that
+            // generated implementations resolve the same types they would in a consuming project.
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+                .Split(Path.PathSeparator)
+                .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
+                .ToList();
+            references.Add(MetadataReference.CreateFromFile(typeof(Microsoft.Data.Sqlite.SqliteConnection).Assembly.Location)); // Repository base uses Microsoft.Data.Sqlite
+            references.Add(MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.Logging.ILogger<>).Assembly.Location)); // ILogger<T> in generated constructors
 
             // Add references from the test project itself
             var testAssembly = Assembly.GetExecutingAssembly();
             references.Add(MetadataReference.CreateFromFile(testAssembly.Location));
 
-            // Add reference to the main project
-            var mainProjectDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "..", ".."));
-            var mainProjectDll = Path.Combine(mainProjectDir, "src", "DotNet.SQLite.CrudGenerator", "bin", "Release", "net10.0", "DotNet.SQLite.CrudGenerator.dll");
-            if (File.Exists(mainProjectDll))
-            {
-                references.Add(MetadataReference.CreateFromFile(mainProjectDll));
-            }
-            else
-            {
-                // Fallback: try to find the DLL in common locations
-                var possiblePaths = new[]
-                {
-                    Path.Combine(mainProjectDir, "src", "DotNet.SQLite.CrudGenerator", "bin", "Debug", "net10.0", "DotNet.SQLite.CrudGenerator.dll"),
-                    Path.Combine(mainProjectDir, "src", "DotNet.SQLite.CrudGenerator", "bin", "net10.0", "DotNet.SQLite.CrudGenerator.dll")
-                };
-
-                foreach (var path in possiblePaths)
-                {
-                    if (File.Exists(path))
-                    {
-                        references.Add(MetadataReference.CreateFromFile(path));
-                        break;
-                    }
-                }
-            }
+            // Add reference to the main project (provides DatabaseConnection and Repository<T, TKey>)
+            references.Add(MetadataReference.CreateFromFile(typeof(DotNet.SQLite.CrudGenerator.Data.Repository<,>).Assembly.Location));
 
             // Create the compilation
             var compilation = CSharpCompilation.Create(
@@ -335,6 +358,27 @@ namespace DotNet.SQLite.CrudGenerator.Tests
             public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
             public DateTime? ShippedAt { get; set; }
             public DateTime? DeliveredAt { get; set; }
+        }
+
+        /// <summary>
+        /// Test model for a soft-deletable entity.
+        /// </summary>
+        public class SoftDeletableProduct
+        {
+            public int Id { get; set; }
+            public string Name { get; set; } = default!;
+        }
+
+        /// <summary>
+        /// Test model for an entity with a composite primary key.
+        /// </summary>
+        public class UserRole
+        {
+            [CompositeKey(Order = 0)]
+            public Guid UserId { get; set; }
+            [CompositeKey(Order = 1)]
+            public Guid RoleId { get; set; }
+            public DateTime AssignedAt { get; set; }
         }
 
         public enum EntityStatus

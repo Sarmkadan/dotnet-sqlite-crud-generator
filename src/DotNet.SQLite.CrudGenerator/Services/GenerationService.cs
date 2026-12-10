@@ -410,23 +410,51 @@ public sealed class GenerationService
         ValidateEntityType(entityType);
 
         var compositeKeyProps = GetCompositeKeyProperties(entityType);
+        var isComposite = compositeKeyProps.Count >= 2;
+        var softDeleteEnabled = _softDeleteOptions.Enabled;
+        var tableName = $"{entityType.Name}s";
 
         // Build key parameter list: "int id" for single-key, or "Guid userId, Guid roleId" for composite.
         string keyParams;
         string keyArgs;
-        if (compositeKeyProps.Count >= 2)
+        string keyType;
+        string keyWhere;
+        if (isComposite)
         {
             keyParams = string.Join(", ", compositeKeyProps.Select(p => $"{GetFriendlyTypeName(p.PropertyType)} {ToCamelCase(p.Name)}"));
             keyArgs = string.Join(", ", compositeKeyProps.Select(p => ToCamelCase(p.Name)));
+            // The base Repository<T, TKey> key is a tuple of the key property types, in key order.
+            keyType = $"({string.Join(", ", compositeKeyProps.Select(p => GetFriendlyTypeName(p.PropertyType)))})";
+            keyWhere = string.Join(" AND ", compositeKeyProps.Select((p, i) => $"{p.Name} = @key{i}"));
         }
         else
         {
             keyParams = "int id";
             keyArgs = "id";
+            keyType = "int";
+            keyWhere = "Id = @id";
+        }
+
+        // Binds the "id" key (a tuple's Item1..n for composite keys) to the command parameters.
+        void AppendKeyBindings(StringBuilder target)
+        {
+            if (isComposite)
+            {
+                for (var i = 0; i < compositeKeyProps.Count; i++)
+                    target.AppendLine($"        command.Parameters.AddWithValue(\"@key{i}\", id.Item{i + 1});");
+            }
+            else
+            {
+                target.AppendLine("        command.Parameters.AddWithValue(\"@id\", id);");
+            }
         }
 
         var sb = new StringBuilder();
         AppendFileHeader(sb);
+        sb.AppendLine("using System;");
+        sb.AppendLine("using System.Collections.Generic;");
+        sb.AppendLine("using System.Threading;");
+        sb.AppendLine("using System.Threading.Tasks;");
         sb.AppendLine("using System.Data.Common;");
         sb.AppendLine("using DotNet.SQLite.CrudGenerator.Data;");
         sb.AppendLine("using DotNet.SQLite.CrudGenerator.Interfaces;");
@@ -443,13 +471,13 @@ public sealed class GenerationService
         sb.AppendLine($"/// <summary>");
         sb.AppendLine($"/// Repository implementation for {entityType.Name} entities.");
         sb.AppendLine($"/// </summary>");
-        sb.AppendLine($"public sealed class {entityType.Name}Repository : Repository<{entityType.Name}, {(compositeKeyProps.Count >= 2 ? "(int, int)" : "int")}>, I{entityType.Name}Repository");
+        sb.AppendLine($"public sealed class {entityType.Name}Repository : Repository<{entityType.Name}, {keyType}>, I{entityType.Name}Repository");
         sb.AppendLine("{");
         sb.AppendLine($"    /// <summary>");
-        sb.AppendLine($"    /// Initializes a new instance of the <see cref=\\\"{entityType.Name}Repository\\\"/> class.");
+        sb.AppendLine($"    /// Initializes a new instance of the <see cref=\"{entityType.Name}Repository\"/> class.");
         sb.AppendLine($"    /// </summary>");
-        sb.AppendLine($"    /// <param name=\\\"database\\\">The database connection.</param>");
-        sb.AppendLine($"    /// <param name=\\\"logger\\\">The logger.</param>");
+        sb.AppendLine($"    /// <param name=\"database\">The database connection.</param>");
+        sb.AppendLine($"    /// <param name=\"logger\">The logger.</param>");
         sb.AppendLine($"    public {entityType.Name}Repository(DatabaseConnection database, ILogger<{entityType.Name}Repository>? logger = null)");
         sb.AppendLine("        : base(database, logger)");
         sb.AppendLine("    {");
@@ -457,47 +485,56 @@ public sealed class GenerationService
         sb.AppendLine();
 
         // Generate GetByIdAsync
-        sb.AppendLine($"    public override async Task<{entityType.Name}?> GetByIdAsync({keyParams}, CancellationToken cancellationToken = default)");
-        sb.AppendLine("    {");
-        if (_softDeleteOptions.Enabled)
+        if (isComposite)
         {
-            sb.AppendLine($"        return await base.GetByIdAsync({keyArgs}, cancellationToken);");
-        }
-        else
-        {
-            sb.AppendLine($"        return await base.GetByIdAsync({keyArgs}, cancellationToken);");
-        }
-        sb.AppendLine("    }");
-        sb.AppendLine();
-
-        // Generate GetAllAsync
-        if (_softDeleteOptions.Enabled)
-        {
-            sb.AppendLine($"    public override async Task<IEnumerable<{entityType.Name}>> GetAllAsync(CancellationToken cancellationToken = default)");
+            sb.AppendLine($"    public override async Task<{entityType.Name}?> GetByIdAsync({keyType} id, CancellationToken cancellationToken = default)");
             sb.AppendLine("    {");
-            sb.AppendLine("        if (_cacheLoaded)");
-            sb.AppendLine("        {");
-            sb.AppendLine($"            return _cache.AsReadOnly().Where(e => EF.Property<int>(e, _softDeleteOptions.ColumnName) == _softDeleteOptions.ActiveValue);");
-            sb.AppendLine("        }");
-            sb.AppendLine();
             sb.AppendLine("        await _database.OpenAsync(cancellationToken);");
             sb.AppendLine();
             sb.AppendLine("        using var command = _database.Connection.CreateCommand();");
-            sb.AppendLine($"        command.CommandText = string.Format(SqlConstants.QueryTemplates.SoftDeleteSelectActive, \"{entityType.Name}s\", \"{_softDeleteOptions.ColumnName}\", {_softDeleteOptions.ActiveValue});");
+            sb.AppendLine($"        command.CommandText = \"SELECT * FROM {tableName} WHERE {keyWhere} LIMIT 1\";");
+            AppendKeyBindings(sb);
+            sb.AppendLine();
+            sb.AppendLine("        using var reader = await command.ExecuteReaderAsync(cancellationToken);");
+            sb.AppendLine("        return await reader.ReadAsync(cancellationToken) ? MapFromReader(reader) : null;");
+            sb.AppendLine("    }");
+            sb.AppendLine();
+            sb.AppendLine($"    public Task<{entityType.Name}?> GetByIdAsync({keyParams}, CancellationToken cancellationToken = default)");
+            sb.AppendLine($"        => GetByIdAsync(({keyArgs}), cancellationToken);");
+        }
+        else
+        {
+            sb.AppendLine($"    public override async Task<{entityType.Name}?> GetByIdAsync({keyParams}, CancellationToken cancellationToken = default)");
+            sb.AppendLine("    {");
+            sb.AppendLine($"        return await base.GetByIdAsync({keyArgs}, cancellationToken);");
+            sb.AppendLine("    }");
+        }
+        sb.AppendLine();
+
+        // Generate GetAllAsync. Soft-delete and composite-key entities re-query the table rather than
+        // reading the base cache, because the generated DeleteAsync does not invalidate that cache.
+        if (softDeleteEnabled || isComposite)
+        {
+            sb.AppendLine($"    public override async Task<IEnumerable<{entityType.Name}>> GetAllAsync(CancellationToken cancellationToken = default)");
+            sb.AppendLine("    {");
+            sb.AppendLine("        await _database.OpenAsync(cancellationToken);");
+            sb.AppendLine();
+            sb.AppendLine("        using var command = _database.Connection.CreateCommand();");
+            if (softDeleteEnabled)
+            {
+                sb.AppendLine($"        command.CommandText = \"SELECT * FROM {tableName} WHERE {_softDeleteOptions.ColumnName} = @active\";");
+                sb.AppendLine($"        command.Parameters.AddWithValue(\"@active\", {_softDeleteOptions.ActiveValue});");
+            }
+            else
+            {
+                sb.AppendLine($"        command.CommandText = \"SELECT * FROM {tableName}\";");
+            }
             sb.AppendLine();
             sb.AppendLine("        using var reader = await command.ExecuteReaderAsync(cancellationToken);");
             sb.AppendLine($"        var results = new List<{entityType.Name}>();");
             sb.AppendLine("        while (await reader.ReadAsync(cancellationToken))");
-            sb.AppendLine("        {");
-            sb.AppendLine("            var entity = MapFromReader(reader);");
-            sb.AppendLine("            if (!_cache.Contains(entity))");
-            sb.AppendLine("                _cache.Add(entity);");
-            sb.AppendLine("            results.Add(entity);");
-            sb.AppendLine("        }");
-            sb.AppendLine();
-            sb.AppendLine("        _cache = results;");
-            sb.AppendLine("        _cacheLoaded = true;");
-            sb.AppendLine("        return _cache.AsReadOnly();");
+            sb.AppendLine("            results.Add(MapFromReader(reader));");
+            sb.AppendLine("        return results;");
             sb.AppendLine("    }");
         }
         else
@@ -524,30 +561,32 @@ public sealed class GenerationService
         sb.AppendLine();
 
         // Generate DeleteAsync
-        if (_softDeleteOptions.Enabled)
+        if (softDeleteEnabled || isComposite)
         {
-            sb.AppendLine($"    public override async Task<bool> DeleteAsync({keyParams}, CancellationToken cancellationToken = default)");
+            var deleteSql = softDeleteEnabled
+                ? $"UPDATE {tableName} SET {_softDeleteOptions.ColumnName} = @deleted WHERE {keyWhere}"
+                : $"DELETE FROM {tableName} WHERE {keyWhere}";
+            sb.AppendLine($"    public override async Task<bool> DeleteAsync({keyType} id, CancellationToken cancellationToken = default)");
             sb.AppendLine("    {");
             sb.AppendLine("        await _database.OpenAsync(cancellationToken);");
             sb.AppendLine();
             sb.AppendLine("        using var command = _database.Connection.CreateCommand();");
-            sb.AppendLine($"        command.CommandText = string.Format(SqlConstants.QueryTemplates.SoftDeleteMarkDeleted, \"{entityType.Name}s\", \"{_softDeleteOptions.ColumnName}\", {_softDeleteOptions.DeletedValue});");
-            sb.AppendLine("        command.Parameters.AddWithValue(\"@id\", id!);");
+            sb.AppendLine($"        command.CommandText = \"{deleteSql}\";");
+            if (softDeleteEnabled)
+            {
+                sb.AppendLine($"        command.Parameters.AddWithValue(\"@deleted\", {_softDeleteOptions.DeletedValue});");
+            }
+            AppendKeyBindings(sb);
             sb.AppendLine();
             sb.AppendLine("        var affected = await command.ExecuteNonQueryAsync(cancellationToken);");
-            sb.AppendLine("        if (affected > 0)");
-            sb.AppendLine("        {");
-            sb.AppendLine("            var cachedEntity = _cache.FirstOrDefault(e => GetId(e)?.Equals(id) == true);");
-            sb.AppendLine("            if (cachedEntity is not null)");
-            sb.AppendLine("            {");
-            sb.AppendLine("                var cachedIndex = _cache.FindIndex(e => GetId(e)?.Equals(id) == true);");
-            sb.AppendLine("                if (cachedIndex >= 0)");
-            sb.AppendLine("                    _cache[cachedIndex] = entity;");
-            sb.AppendLine("            }");
-            sb.AppendLine("        }");
-            sb.AppendLine();
             sb.AppendLine("        return affected > 0;");
             sb.AppendLine("    }");
+            if (isComposite)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"    public Task<bool> DeleteAsync({keyParams}, CancellationToken cancellationToken = default)");
+                sb.AppendLine($"        => DeleteAsync(({keyArgs}), cancellationToken);");
+            }
         }
         else
         {
