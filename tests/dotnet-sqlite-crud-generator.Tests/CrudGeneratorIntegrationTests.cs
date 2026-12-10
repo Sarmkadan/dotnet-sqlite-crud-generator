@@ -146,7 +146,7 @@ namespace DotNet.SQLite.CrudGenerator.Tests
             orderMigrationContent.Should().Contain("Id INTEGER PRIMARY KEY AUTOINCREMENT");
             orderMigrationContent.Should().Contain("CustomerId INTEGER NOT NULL");
             orderMigrationContent.Should().Contain("OrderNumber TEXT NOT NULL");
-            orderMigrationContent.Should().Contain("Status TEXT NOT NULL");
+            orderMigrationContent.Should().Contain("Status INTEGER NOT NULL");
             orderMigrationContent.Should().Contain("TotalAmount REAL NOT NULL");
             orderMigrationContent.Should().Contain("TaxAmount REAL NOT NULL");
             orderMigrationContent.Should().Contain("DiscountAmount REAL NOT NULL");

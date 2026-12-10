@@ -474,4 +474,61 @@ public sealed class MigrationDiffServiceTests : IDisposable
         // Assert - should have logged a warning about the unknown type
         fakeLogger.LogMessages.Should().Contain(m => m.Contains("Warning: Encountered unknown SQLite type 'COLUMNTYPEWEMADEUP' for column 'UnknownType' in table 'TestTable'. Treating as TEXT."));
     }
+
+    /// <summary>
+    /// An enum property used by <see cref="RoundTripEntity"/>.
+    /// </summary>
+    private enum RoundTripStatus
+    {
+        Draft,
+        Published
+    }
+
+    /// <summary>
+    /// Entity whose property types must map identically in the generated migration and in the diff.
+    /// </summary>
+    private sealed class RoundTripEntity
+    {
+        public int Id { get; set; }
+        public long Count { get; set; }
+        public double Score { get; set; }
+        public RoundTripStatus Status { get; set; }
+        public long? OptionalCount { get; set; }
+        public Guid Reference { get; set; }
+    }
+
+    /// <summary>
+    /// Tests that a table created by executing the generated migration on an in-memory database
+    /// is reported as up to date by <see cref="MigrationDiffService.ComputeDiffAsync(Type, CancellationToken)"/>.
+    /// </summary>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    [Fact]
+    public async Task ComputeDiffAsync_IsUpToDate_WhenTableCreatedFromGeneratedMigration()
+    {
+        // Arrange
+        var outputPath = Path.Combine(Path.GetTempPath(), "MigrationRoundTrip", Guid.NewGuid().ToString());
+        try
+        {
+            var generator = new GenerationService(outputPath);
+            var migrationPath = await generator.GenerateMigrationAsync(typeof(RoundTripEntity), "CreateRoundTripEntity");
+            var migrationSql = await File.ReadAllTextAsync(migrationPath);
+
+            await _db.OpenAsync();
+            using var cmd = _db.Connection.CreateCommand();
+            cmd.CommandText = migrationSql;
+            await cmd.ExecuteNonQueryAsync();
+
+            // Act
+            var diff = await _sut.ComputeDiffAsync(typeof(RoundTripEntity));
+
+            // Assert
+            diff.IsUpToDate.Should().BeTrue();
+            diff.TableDiff.ColumnDiffs.Should().BeEmpty();
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath))
+                Directory.Delete(outputPath, true);
+        }
+    }
 }

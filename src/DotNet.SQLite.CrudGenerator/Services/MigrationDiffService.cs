@@ -184,27 +184,13 @@ public sealed class MigrationDiffService
 
         foreach (var prop in props)
         {
-            var sqliteType = MapToSqliteType(prop);
+            var sqliteType = SqliteTypeMapper.GetColumnType(prop.PropertyType);
             var notNull = IsNotNullable(prop);
             var isPk = string.Equals(prop.Name, "Id", StringComparison.OrdinalIgnoreCase);
             result[prop.Name] = new ColumnInfo(prop.Name, sqliteType, notNull, isPk);
         }
 
         return result;
-    }
-
-    private static string MapToSqliteType(PropertyInfo prop)
-    {
-        var resolved = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
-
-        if (resolved == typeof(int) || resolved == typeof(long) ||
-            resolved == typeof(bool) || resolved == typeof(byte) || resolved == typeof(short))
-            return "INTEGER";
-
-        if (resolved == typeof(decimal) || resolved == typeof(float) || resolved == typeof(double))
-            return "REAL";
-
-        return "TEXT";
     }
 
     private static bool IsNotNullable(PropertyInfo prop)

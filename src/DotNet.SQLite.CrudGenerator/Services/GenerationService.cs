@@ -268,41 +268,24 @@ public sealed class GenerationService
         {
             if (prop.Name == "Id") continue;
 
-            var notNull = IsNotNullable(prop) ? " NOT NULL" : "";
-
-            var columnDef = prop.Name switch
-            {
-                "CreatedAt" or "UpdatedAt" => $"{prop.Name} TEXT NOT NULL",
-                _ when prop.PropertyType == typeof(string) => $"{prop.Name} TEXT{notNull}",
-                _ when prop.PropertyType == typeof(int) => $"{prop.Name} INTEGER{notNull}",
-                _ when prop.PropertyType == typeof(decimal) => $"{prop.Name} REAL{notNull}",
-                _ when prop.PropertyType == typeof(bool) => $"{prop.Name} INTEGER{notNull}",
-                _ when prop.PropertyType == typeof(DateTime) => $"{prop.Name} TEXT{notNull}",
-                _ when Nullable.GetUnderlyingType(prop.PropertyType) is not null =>
-                    GetNullableColumnDefinition(prop),
-                _ => $"{prop.Name} TEXT{notNull}"
-            };
-
-            columns.Add(columnDef);
+            columns.Add(GetColumnDefinition(prop));
         }
 
         return columns;
     }
 
-    private string GetNullableColumnDefinition(PropertyInfo prop)
+    /// <summary>
+    /// Builds the column definition for a non-key property. <c>CreatedAt</c> and <c>UpdatedAt</c>
+    /// are always NOT NULL TEXT; every other column takes its type from <see cref="SqliteTypeMapper"/>
+    /// and is NOT NULL only when <see cref="IsNotNullable"/> holds.
+    /// </summary>
+    private static string GetColumnDefinition(PropertyInfo prop)
     {
-        var underlyingType = Nullable.GetUnderlyingType(prop.PropertyType)!;
-        if (underlyingType == typeof(string))
-            return $"{prop.Name} TEXT";
-        if (underlyingType == typeof(int))
-            return $"{prop.Name} INTEGER";
-        if (underlyingType == typeof(decimal))
-            return $"{prop.Name} REAL";
-        if (underlyingType == typeof(bool))
-            return $"{prop.Name} INTEGER";
-        if (underlyingType == typeof(DateTime))
-            return $"{prop.Name} TEXT";
-        return $"{prop.Name} TEXT";
+        if (prop.Name is "CreatedAt" or "UpdatedAt")
+            return $"{prop.Name} TEXT NOT NULL";
+
+        var notNull = IsNotNullable(prop) ? " NOT NULL" : "";
+        return $"{prop.Name} {SqliteTypeMapper.GetColumnType(prop.PropertyType)}{notNull}";
     }
 
     private List<string> GenerateCompositeKeyColumnDefinitions(PropertyInfo[] properties, List<PropertyInfo> compositeKeyProps)
@@ -313,30 +296,15 @@ public sealed class GenerationService
         // Emit column definitions for all properties (no single PRIMARY KEY inline).
         foreach (var prop in properties)
         {
-            var notNull = IsNotNullable(prop) ? " NOT NULL" : "";
-
             string columnDef;
             if (compositeKeyNames.Contains(prop.Name))
             {
                 // Composite key columns are always NOT NULL.
-                columnDef = prop.PropertyType == typeof(int) || prop.PropertyType == typeof(long)
-                    ? $"{prop.Name} INTEGER NOT NULL"
-                    : $"{prop.Name} TEXT NOT NULL";
+                columnDef = $"{prop.Name} {SqliteTypeMapper.GetColumnType(prop.PropertyType)} NOT NULL";
             }
             else
             {
-                columnDef = prop.Name switch
-                {
-                    "CreatedAt" or "UpdatedAt" => $"{prop.Name} TEXT NOT NULL",
-                    _ when prop.PropertyType == typeof(string) => $"{prop.Name} TEXT{notNull}",
-                    _ when prop.PropertyType == typeof(int) => $"{prop.Name} INTEGER{notNull}",
-                    _ when prop.PropertyType == typeof(decimal) => $"{prop.Name} REAL{notNull}",
-                    _ when prop.PropertyType == typeof(bool) => $"{prop.Name} INTEGER{notNull}",
-                    _ when prop.PropertyType == typeof(DateTime) => $"{prop.Name} TEXT{notNull}",
-                    _ when Nullable.GetUnderlyingType(prop.PropertyType) is not null =>
-                        GetNullableColumnDefinition(prop),
-                    _ => $"{prop.Name} TEXT{notNull}"
-                };
+                columnDef = GetColumnDefinition(prop);
             }
 
             columns.Add(columnDef);

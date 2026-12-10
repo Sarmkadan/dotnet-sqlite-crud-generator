@@ -191,6 +191,48 @@ public sealed class GenerationServiceTests : IDisposable
     }
 
     /// <summary>
+    /// An enum used as a property type in <see cref="TypedColumnsModel"/>.
+    /// </summary>
+    public enum TypedColumnsStatus
+    {
+        Draft,
+        Published
+    }
+
+    /// <summary>
+    /// A model covering value types that must not fall through to TEXT in generated migrations.
+    /// </summary>
+    public sealed class TypedColumnsModel
+    {
+        public int Id { get; set; }
+        public long Count { get; set; }
+        public double Score { get; set; }
+        public TypedColumnsStatus Status { get; set; }
+        public long? OptionalCount { get; set; }
+        public Guid Reference { get; set; }
+    }
+
+    /// <summary>
+    /// Tests that GenerateMigrationAsync maps long, double, enum, long? and Guid properties to
+    /// INTEGER, REAL, INTEGER, INTEGER and TEXT columns respectively.
+    /// </summary>
+    /// <returns>A task that represents the asynchronous operation.</returns>
+    [Fact]
+    public async Task GenerateMigrationAsync_MapsLongDoubleEnumNullableLongAndGuidColumns()
+    {
+        // Act
+        var filePath = await _sut.GenerateMigrationAsync(typeof(TypedColumnsModel), "CreateTypedColumnsModel");
+
+        // Assert
+        var content = await File.ReadAllTextAsync(filePath);
+        content.Should().Contain("Count INTEGER NOT NULL");
+        content.Should().Contain("Score REAL NOT NULL");
+        content.Should().Contain("Status INTEGER NOT NULL");
+        content.Should().Contain("OptionalCount INTEGER");
+        content.Should().Contain("Reference TEXT NOT NULL");
+    }
+
+    /// <summary>
     /// Tests the GenerateMigrationAsync method, verifying it throws an exception for an invalid model missing an 'Id' property.
     /// </summary>
     /// <returns>A task that represents the asynchronous operation.</returns>
