@@ -291,6 +291,53 @@ public sealed class GenerationServiceTests : IDisposable
     }
 
     /// <summary>
+    /// Tests that GenerateMigrationAsync rejects migration names that could escape the output directory,
+    /// break the file name, or inject content into the SQL comment, and writes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("../../etc/x")]
+    [InlineData("..")]
+    [InlineData("Create..Table")]
+    [InlineData("sub/dir")]
+    [InlineData("sub\\dir")]
+    [InlineData("/absolute")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("Create\nDROP TABLE Users;")]
+    [InlineData("Create\r\nDROP TABLE Users;")]
+    [InlineData("Create\0Table")]
+    public async Task GenerateMigrationAsync_ThrowsArgumentExceptionForInvalidMigrationName(string migrationName)
+    {
+        // Arrange
+        Directory.CreateDirectory(_testOutputPath);
+
+        // Act
+        Func<Task> act = async () => await _sut.GenerateMigrationAsync(typeof(TestProduct), migrationName);
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentException>();
+        Directory.GetFileSystemEntries(_testOutputPath).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Tests that GenerateMigrationAsync accepts a plain migration name and writes the file inside the output directory.
+    /// </summary>
+    [Fact]
+    public async Task GenerateMigrationAsync_ValidMigrationName_WritesFileInsideOutputDirectory()
+    {
+        // Arrange
+        var migrationName = "Create_Test-Product2";
+
+        // Act
+        var filePath = await _sut.GenerateMigrationAsync(typeof(TestProduct), migrationName);
+
+        // Assert
+        File.Exists(filePath).Should().BeTrue();
+        Path.GetFullPath(filePath).Should().StartWith(Path.GetFullPath(_testOutputPath) + Path.DirectorySeparatorChar);
+        Path.GetFileName(filePath).Should().EndWith($"_{migrationName}.sql");
+    }
+
+    /// <summary>
     /// Tests the GenerateRepositoryInterfaceAsync method, verifying it throws ArgumentNullException for null entity type.
     /// </summary>
     [Fact]

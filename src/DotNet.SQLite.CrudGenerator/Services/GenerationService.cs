@@ -132,6 +132,7 @@ public sealed class GenerationService
         ArgumentNullException.ThrowIfNull(migrationName);
 
         ValidateEntityType(entityType);
+        ValidateMigrationName(migrationName);
 
         var sb = new StringBuilder();
         sb.AppendLine($"-- Migration: {migrationName}");
@@ -157,9 +158,47 @@ public sealed class GenerationService
         sb.AppendLine(");");
 
         var filePath = Path.Combine(_outputPath, $"{DateTime.UtcNow:yyyyMMddHHmmss}_{migrationName}.sql");
+
+        var outputFullPath = Path.GetFullPath(_outputPath);
+        var outputPrefix = Path.EndsInDirectorySeparator(outputFullPath)
+            ? outputFullPath
+            : outputFullPath + Path.DirectorySeparatorChar;
+        if (!Path.GetFullPath(filePath).StartsWith(outputPrefix, StringComparison.Ordinal))
+        {
+            throw new GenerationException($"Migration file path escapes the output directory. (Parameter '{nameof(migrationName)}')");
+        }
+
         await _codeWriter.WriteAsync(filePath, sb.ToString(), cancellationToken);
 
         return filePath;
+    }
+
+    /// <summary>
+    /// Validates that a migration name is safe to embed in a file name and in a single-line SQL comment.
+    /// </summary>
+    /// <param name="migrationName">The migration name to validate.</param>
+    /// <exception cref="ArgumentException">
+    /// Thrown when the name is empty or whitespace, contains control characters (including line breaks),
+    /// invalid file name characters, path separators, or <c>..</c>.
+    /// </exception>
+    private static void ValidateMigrationName(string migrationName)
+    {
+        if (string.IsNullOrWhiteSpace(migrationName))
+        {
+            throw new ArgumentException("Migration name must not be empty or whitespace.", nameof(migrationName));
+        }
+
+        if (migrationName.Any(char.IsControl))
+        {
+            throw new ArgumentException("Migration name must not contain control characters or line breaks.", nameof(migrationName));
+        }
+
+        if (migrationName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || migrationName.IndexOfAny(['/', '\\']) >= 0
+            || migrationName.Contains("..", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Migration name must not contain path separators, invalid file name characters, or '..'.", nameof(migrationName));
+        }
     }
 
     /// <summary>
