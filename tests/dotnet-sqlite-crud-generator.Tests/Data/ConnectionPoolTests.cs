@@ -583,4 +583,51 @@ public class ConnectionPoolTests
         conn3.Dispose();
         conn4.Dispose();
     }
+
+    [Fact]
+    public async Task AcquireAsync_WhenOpenFails_ReleasesSlotAndSurfacesOpenError()
+    {
+        // Arrange - the directory does not exist, so every open fails with SQLITE_CANTOPEN
+        var connectionString = CreateUnopenableConnectionString();
+        var config = new ConnectionPoolConfiguration { MaxPoolSize = 1, AcquireTimeout = TimeSpan.FromSeconds(2) };
+        await using var pool = new ConnectionPool(connectionString, config, CreateMockLogger());
+
+        // Act & Assert - the second attempt must reach the open again instead of timing out on a leaked slot
+        await Assert.ThrowsAsync<SqliteException>(() => pool.AcquireAsync());
+        await Assert.ThrowsAsync<SqliteException>(() => pool.AcquireAsync());
+
+        // Failed opens never count as pool connections
+        var stats = pool.GetStatistics();
+        stats.TotalConnections.Should().Be(0);
+        stats.ActiveConnections.Should().Be(0);
+        stats.TotalTimeoutCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AcquireAsync_WhenCancelledWhileWaiting_DoesNotReduceCapacity()
+    {
+        // Arrange - MaxPoolSize=1 and the only slot is held, so the next acquire has to wait
+        var config = new ConnectionPoolConfiguration { MaxPoolSize = 1, AcquireTimeout = TimeSpan.FromSeconds(30) };
+        await using var pool = new ConnectionPool(_testConnectionString, config, CreateMockLogger());
+        var held = await pool.AcquireAsync();
+
+        using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100)))
+        {
+            // Act - cancel the wait for the slot
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pool.AcquireAsync(cts.Token));
+        }
+
+        held.Dispose();
+
+        // Assert - the cancelled acquire must not have consumed capacity
+        using var reacquired = await pool.AcquireAsync();
+        reacquired.Connection.State.Should().Be(System.Data.ConnectionState.Open);
+    }
+
+    private static string CreateUnopenableConnectionString()
+    {
+        var missingDirectory = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        return $"Data Source={System.IO.Path.Combine(missingDirectory, "pool.db")};Mode=ReadOnly";
+    }
 }

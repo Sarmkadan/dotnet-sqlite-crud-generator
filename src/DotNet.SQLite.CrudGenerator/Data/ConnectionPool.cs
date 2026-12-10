@@ -107,12 +107,14 @@ public sealed class ConnectionPool : IConnectionPool
         }
 
         SqliteConnection? connection = null;
+        bool fromIdle = false;
 
         try
         {
             if (_available.TryDequeue(out var entry))
             {
                 connection = entry.Connection;
+                fromIdle = true;
 
                 if (connection.State != ConnectionState.Open)
                 {
@@ -142,6 +144,15 @@ public sealed class ConnectionPool : IConnectionPool
         catch
         {
             connection?.Dispose();
+
+            // An idle entry was already counted in _totalConnections; it is gone now, so uncount it.
+            // A freshly opened connection was never counted because OpenAsync failed before the increment.
+            if (fromIdle)
+            {
+                Interlocked.Decrement(ref _totalConnections);
+            }
+
+            ReleaseSlot();
             throw;
         }
     }
@@ -168,11 +179,27 @@ public sealed class ConnectionPool : IConnectionPool
         }
 
         _available.Enqueue(new PoolEntry(connection));
-        _poolSemaphore.Release();
+        ReleaseSlot();
 
         if (_config.EnableDiagnostics)
         {
             _logger.LogDebug("Connection returned to pool. Available={Count}", _available.Count);
+        }
+    }
+
+    /// <summary>
+    /// Releases one semaphore slot. Tolerates a concurrent <see cref="DisposeAsync"/> that disposed
+    /// the semaphore after the caller's <c>_disposed</c> check, in which case there is nothing left to release.
+    /// </summary>
+    private void ReleaseSlot()
+    {
+        try
+        {
+            _poolSemaphore.Release();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Pool was disposed concurrently; the semaphore no longer exists.
         }
     }
 
