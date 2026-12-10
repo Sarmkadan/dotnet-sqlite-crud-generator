@@ -176,15 +176,15 @@ public sealed class MigrationDiffServiceTests : IDisposable
     }
 
     /// <summary>
-    /// The alter script for a non‑existent table should contain an ADD COLUMN statement.
+    /// The script for a non‑existent table should create the table rather than alter it.
     /// </summary>
     [Fact]
-    public async Task ComputeDiffAsync_AlterScriptContainsAddColumn_WhenTableDoesNotExist()
+    public async Task ComputeDiffAsync_CreateTableScript_WhenTableDoesNotExist()
     {
         var diff = await _sut.ComputeDiffAsync(typeof(SimpleEntity));
 
-        diff.AlterScript.Should().Contain("ALTER TABLE");
-        diff.AlterScript.Should().Contain("ADD COLUMN");
+        diff.AlterScript.Should().Contain("CREATE TABLE \"SimpleEntitys\"");
+        diff.AlterScript.Should().NotContain("ALTER TABLE");
     }
 
     // ---------- ComputeDiffAsync — schema matches ----------
@@ -495,6 +495,77 @@ public sealed class MigrationDiffServiceTests : IDisposable
         public RoundTripStatus Status { get; set; }
         public long? OptionalCount { get; set; }
         public Guid Reference { get; set; }
+    }
+
+    /// <summary>
+    /// Entity with a non-nullable integer property that is added to an existing table.
+    /// </summary>
+    private sealed class StockEntity
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public int Quantity { get; set; }
+    }
+
+    /// <summary>
+    /// Verifies that the ALTER script for an added NOT NULL integer column executes on SQLite
+    /// and that a re-diff then reports the schema as up to date.
+    /// </summary>
+    [Fact]
+    public async Task ComputeDiffAsync_AddedNotNullIntColumn_ScriptExecutesAndRediffIsUpToDate()
+    {
+        // Arrange
+        await _db.OpenAsync();
+        using (var create = _db.Connection.CreateCommand())
+        {
+            create.CommandText = "CREATE TABLE StockEntitys (Id INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT)";
+            await create.ExecuteNonQueryAsync();
+        }
+        using (var insert = _db.Connection.CreateCommand())
+        {
+            insert.CommandText = "INSERT INTO StockEntitys (Name) VALUES ('existing row')";
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        var diff = await _sut.ComputeDiffAsync(typeof(StockEntity));
+        diff.TableDiff.ColumnDiffs.Should().ContainSingle(d => d.Kind == ColumnDiffKind.Added && d.ColumnName == "Quantity");
+
+        // Act
+        using (var alter = _db.Connection.CreateCommand())
+        {
+            alter.CommandText = diff.AlterScript;
+            await alter.ExecuteNonQueryAsync();
+        }
+        var rediff = await _sut.ComputeDiffAsync(typeof(StockEntity));
+
+        // Assert
+        diff.AlterScript.Should().Contain("ADD COLUMN \"Quantity\" INTEGER NOT NULL DEFAULT 0");
+        rediff.IsUpToDate.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Verifies that the CREATE script for a missing table executes on SQLite
+    /// and that a re-diff then reports the schema as up to date.
+    /// </summary>
+    [Fact]
+    public async Task ComputeDiffAsync_MissingTable_CreateScriptExecutesAndRediffIsUpToDate()
+    {
+        // Arrange
+        var diff = await _sut.ComputeDiffAsync(typeof(StockEntity));
+        diff.IsUpToDate.Should().BeFalse();
+
+        // Act
+        await _db.OpenAsync();
+        using (var create = _db.Connection.CreateCommand())
+        {
+            create.CommandText = diff.AlterScript;
+            await create.ExecuteNonQueryAsync();
+        }
+        var rediff = await _sut.ComputeDiffAsync(typeof(StockEntity));
+
+        // Assert
+        diff.AlterScript.Should().Contain("CREATE TABLE \"StockEntitys\"");
+        rediff.IsUpToDate.Should().BeTrue();
     }
 
     /// <summary>

@@ -112,7 +112,9 @@ public sealed class MigrationDiffService
         }
 
         var tableDiff = new TableDiff(tableName, diffs.AsReadOnly());
-        var script = BuildAlterScript(tableName, diffs);
+        var script = await TableExistsAsync(tableName, cancellationToken)
+            ? BuildAlterScript(tableName, diffs)
+            : BuildCreateTableScript(tableName, expected.Values);
 
         return new MigrationDiff(entityType.Name, tableName, tableDiff, script);
     }
@@ -127,8 +129,8 @@ public sealed class MigrationDiffService
 
         await _database.OpenAsync(cancellationToken);
 
-        // Use logging scope keyed by database path
-        using (_logger?.BeginScope(new Dictionary<string, object> { ["DatabasePath"] = _database.Connection.ConnectionString }))
+        // Use logging scope keyed by database path (DataSource omits any credentials in the connection string)
+        using (_logger?.BeginScope(new Dictionary<string, object> { ["DatabasePath"] = _database.Connection.DataSource }))
         {
             _logger?.LogDebug("Executing PRAGMA table_info for table: {TableName}", tableName);
 
@@ -161,6 +163,21 @@ public sealed class MigrationDiffService
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when a table named <paramref name="tableName"/> exists in the database.
+    /// Name matching is case-insensitive, consistent with <c>PRAGMA table_info</c>.
+    /// </summary>
+    private async Task<bool> TableExistsAsync(string tableName, CancellationToken cancellationToken)
+    {
+        await _database.OpenAsync(cancellationToken);
+
+        using var cmd = _database.Connection.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name COLLATE NOCASE";
+        cmd.Parameters.AddWithValue("$name", tableName);
+        var count = (long)(await cmd.ExecuteScalarAsync(cancellationToken))!;
+        return count > 0;
     }
 
     /// <summary>
@@ -219,7 +236,10 @@ public sealed class MigrationDiffService
 
         foreach (var diff in diffs.Where(d => d.Kind == ColumnDiffKind.Added))
         {
-            var notNull = (diff.Expected!.NotNull && !diff.Expected.IsPrimaryKey) ? " NOT NULL" : "";
+            // SQLite refuses ADD COLUMN ... NOT NULL without a non-NULL default, so supply one.
+            var notNull = (diff.Expected!.NotNull && !diff.Expected.IsPrimaryKey)
+                ? $" NOT NULL DEFAULT {DefaultLiteral(diff.Expected.SqliteType)}"
+                : "";
             sb.AppendLine($"ALTER TABLE \"{tableName}\" ADD COLUMN \"{diff.ColumnName}\" {diff.Expected.SqliteType}{notNull};");
         }
 
@@ -231,4 +251,39 @@ public sealed class MigrationDiffService
 
         return sb.ToString();
     }
+
+    private static string BuildCreateTableScript(string tableName, IEnumerable<ColumnInfo> columns)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"-- Migration diff for table: {tableName}");
+        sb.AppendLine($"-- Generated: {DateTime.UtcNow:O}");
+        sb.AppendLine();
+        sb.AppendLine($"CREATE TABLE \"{tableName}\" (");
+        sb.AppendLine(string.Join(",\n", columns.Select(FormatCreateColumn)));
+        sb.AppendLine(");");
+
+        return sb.ToString();
+    }
+
+    private static string FormatCreateColumn(ColumnInfo column)
+    {
+        if (column.IsPrimaryKey)
+        {
+            var autoIncrement = column.SqliteType == "INTEGER" ? " AUTOINCREMENT" : "";
+            return $"    \"{column.Name}\" {column.SqliteType} PRIMARY KEY{autoIncrement}";
+        }
+
+        var notNull = column.NotNull ? " NOT NULL" : "";
+        return $"    \"{column.Name}\" {column.SqliteType}{notNull}";
+    }
+
+    /// <summary>
+    /// Returns a SQL literal usable as a DEFAULT for a NOT NULL column of <paramref name="sqliteType"/>.
+    /// </summary>
+    private static string DefaultLiteral(string sqliteType) => sqliteType switch
+    {
+        "INTEGER" or "REAL" or "NUMERIC" => "0",
+        "BLOB" => "X''",
+        _ => "''"
+    };
 }
