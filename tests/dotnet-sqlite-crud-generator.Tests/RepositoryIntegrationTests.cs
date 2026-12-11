@@ -273,6 +273,183 @@ public sealed class RepositoryIntegrationTests : IDisposable
         (await CountProductsAsync()).Should().Be(0);
     }
 
+    /// <summary>
+    /// Verifies that an entity added after the cache is loaded is visible to GetAllAsync without a reload.
+    /// </summary>
+    [Fact]
+    public async Task GetAllAsync_AfterAddAsync_ReflectsAddedEntity()
+    {
+        // Arrange: load the cache first
+        (await _productRepository.GetAllAsync()).Should().BeEmpty();
+
+        // Act
+        var added = await _productRepository.AddAsync(NewProduct("CA-001"));
+
+        // Assert
+        var all = (await _productRepository.GetAllAsync()).ToList();
+        all.Should().HaveCount(1);
+        all[0].Id.Should().Be(added.Id);
+        all[0].Sku.Should().Be("CA-001");
+    }
+
+    /// <summary>
+    /// Verifies that an entity updated after the cache is loaded is reflected by GetAllAsync without a reload.
+    /// </summary>
+    [Fact]
+    public async Task GetAllAsync_AfterUpdateAsync_ReflectsUpdatedEntity()
+    {
+        // Arrange: cache loaded with two entities
+        var first = await _productRepository.AddAsync(NewProduct("CU-001"));
+        await _productRepository.AddAsync(NewProduct("CU-002"));
+        (await _productRepository.GetAllAsync()).Should().HaveCount(2);
+        first.Name = "Renamed";
+        first.Price = 99.5m;
+
+        // Act
+        var result = await _productRepository.UpdateAsync(first);
+
+        // Assert
+        result.Should().BeTrue();
+        var all = (await _productRepository.GetAllAsync()).ToList();
+        all.Should().HaveCount(2);
+        var updated = all.Single(p => p.Id == first.Id);
+        updated.Name.Should().Be("Renamed");
+        updated.Price.Should().Be(99.5m);
+    }
+
+    /// <summary>
+    /// Verifies that an entity deleted after the cache is loaded is removed from GetAllAsync without a reload.
+    /// </summary>
+    [Fact]
+    public async Task GetAllAsync_AfterDeleteAsync_ExcludesDeletedEntity()
+    {
+        // Arrange: cache loaded with two entities
+        var doomed = await _productRepository.AddAsync(NewProduct("CD-001"));
+        var survivor = await _productRepository.AddAsync(NewProduct("CD-002"));
+        (await _productRepository.GetAllAsync()).Should().HaveCount(2);
+
+        // Act
+        var result = await _productRepository.DeleteAsync(doomed.Id);
+
+        // Assert
+        result.Should().BeTrue();
+        var all = (await _productRepository.GetAllAsync()).ToList();
+        all.Should().ContainSingle().Which.Id.Should().Be(survivor.Id);
+    }
+
+    /// <summary>
+    /// Verifies that GetByIdAsync evicts a row that was deleted directly in SQL, so a later GetAllAsync excludes it.
+    /// </summary>
+    [Fact]
+    public async Task GetByIdAsync_ExternallyDeletedRow_IsEvictedFromCache()
+    {
+        // Arrange: cache loaded with two entities, then one is deleted behind the repository's back
+        var external = await _productRepository.AddAsync(NewProduct("EX-001"));
+        var kept = await _productRepository.AddAsync(NewProduct("EX-002"));
+        (await _productRepository.GetAllAsync()).Should().HaveCount(2);
+        await ExecuteSqlAsync($"DELETE FROM Products WHERE Id = {external.Id}");
+
+        // Act
+        var lookup = await _productRepository.GetByIdAsync(external.Id);
+        var all = (await _productRepository.GetAllAsync()).ToList();
+
+        // Assert
+        lookup.Should().BeNull();
+        all.Should().ContainSingle().Which.Id.Should().Be(kept.Id);
+    }
+
+    /// <summary>
+    /// Verifies that a sequence returned by GetAllAsync is a snapshot that later writes do not change.
+    /// </summary>
+    [Fact]
+    public async Task GetAllAsync_ReturnedSequence_IsNotAffectedByLaterChanges()
+    {
+        // Arrange
+        await _productRepository.AddAsync(NewProduct("SN-001"));
+        await _productRepository.AddAsync(NewProduct("SN-002"));
+        var returned = await _productRepository.GetAllAsync();
+
+        // Act: attempt to mutate the returned list, then write through the repository
+        Action mutate = () => ((IList<Product>)returned).Add(NewProduct("SN-MUT"));
+        mutate.Should().Throw<NotSupportedException>();
+        await _productRepository.AddAsync(NewProduct("SN-003"));
+
+        // Assert
+        returned.Should().HaveCount(2);
+        returned.Select(p => p.Sku).Should().BeEquivalentTo(new[] { "SN-001", "SN-002" });
+        (await _productRepository.GetAllAsync()).Should().HaveCount(3);
+    }
+
+    /// <summary>
+    /// Verifies that concurrent AddAsync calls interleaved with GetAllAsync leave the cache consistent with the database.
+    /// </summary>
+    [Fact]
+    public async Task AddAsync_ConcurrentWithGetAllAsync_CacheCountMatchesDatabase()
+    {
+        // Arrange
+        var adds = Enumerable.Range(0, 25).Select(i => _productRepository.AddAsync(NewProduct($"CC-{i:D3}")));
+        var reads = Enumerable.Range(0, 25).Select(_ => _productRepository.GetAllAsync());
+
+        // Act
+        var operations = adds.Cast<Task>().Concat(reads).ToArray();
+        await Task.WhenAll(operations);
+
+        // Assert
+        var cachedCount = (await _productRepository.GetAllAsync()).Count();
+        var dbCount = await CountProductsAsync();
+        dbCount.Should().Be(25);
+        cachedCount.Should().Be((int)dbCount);
+        (await _productRepository.SaveChangesAsync()).Should().Be((int)dbCount);
+    }
+
+    /// <summary>
+    /// Verifies that updating an Id that does not exist throws a RepositoryException identifying the missing entity.
+    /// </summary>
+    [Fact]
+    public async Task UpdateAsync_NonExistentId_ThrowsRepositoryException()
+    {
+        // Arrange
+        var missing = NewProduct("NX-001");
+        missing.Id = 999;
+
+        // Act
+        Func<Task> act = () => _productRepository.UpdateAsync(missing);
+
+        // Assert
+        var assertion = await act.Should().ThrowAsync<RepositoryException>();
+        assertion.Which.EntityType.Should().Be(nameof(Product));
+        assertion.Which.EntityId.Should().Be(999);
+    }
+
+    /// <summary>
+    /// Verifies that inserting a duplicate UNIQUE value throws a RepositoryException reporting a duplicate key,
+    /// and leaves the cache unchanged.
+    /// </summary>
+    [Fact]
+    public async Task AddAsync_DuplicateUniqueValue_ThrowsDuplicateKeyRepositoryException()
+    {
+        // Arrange
+        await _productRepository.AddAsync(NewProduct("UQ-001"));
+        (await _productRepository.GetAllAsync()).Should().HaveCount(1);
+
+        // Act
+        Func<Task> act = () => _productRepository.AddAsync(NewProduct("UQ-001"));
+
+        // Assert
+        var assertion = await act.Should().ThrowAsync<RepositoryException>();
+        assertion.Which.EntityType.Should().Be(nameof(Product));
+        assertion.Which.Message.Should().Contain("already exists");
+        (await CountProductsAsync()).Should().Be(1);
+        (await _productRepository.GetAllAsync()).Should().HaveCount(1);
+    }
+
+    private async Task ExecuteSqlAsync(string sql)
+    {
+        using var command = _databaseConnection.Connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
     private static Product NewProduct(string sku) => new()
     {
         Name = $"Product {sku}",
