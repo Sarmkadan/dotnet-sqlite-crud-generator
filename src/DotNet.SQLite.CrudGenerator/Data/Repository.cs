@@ -27,12 +27,16 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
     private const string ColumnSeparator = ", ";
     private const string UnknownKeyValue = "Unknown";
     private const int SqliteConstraintErrorCode = 19;
+    private const int MaxDeleteBatchSize = 500;
 
     // Static caches shared across all instances of the same generic instantiation.
     // GetProperties() and GetId() are called on every CRUD operation; caching
     // eliminates repeated Type.GetProperties / Type.GetProperty invocations.
     private static readonly ConcurrentDictionary<Type, List<PropertyInfo>> _propertiesCache = new();
     private static readonly ConcurrentDictionary<Type, PropertyInfo?> _idPropertyCache = new();
+
+    // Column-name sequence -> writable property per ordinal (null when no writable match).
+    private static readonly ConcurrentDictionary<string, PropertyInfo?[]> _columnPropertyCache = new();
 
     protected readonly DatabaseConnection _database;
     protected readonly string _tableName;
@@ -192,17 +196,18 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
     /// <returns>The number of entities matching the predicate.</returns>
     public virtual async Task<int> CountAsync(Func<T, bool>? predicate = null, CancellationToken cancellationToken = default)
     {
+        if (predicate is not null)
+        {
+            var all = await GetAllAsync(cancellationToken);
+            return all.Count(predicate);
+        }
+
         await _database.OpenAsync(cancellationToken);
 
         using var command = _database.Connection.CreateCommand();
         command.CommandText = string.Format(SqlConstants.QueryTemplates.CountAllFromTable, _tableName);
 
-        var count = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
-
-        if (predicate is null) return count;
-
-        var all = await GetAllAsync(cancellationToken);
-        return all.Count(predicate);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
     }
 
     /// <summary>
@@ -475,17 +480,53 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
     /// <summary>
     /// Deletes a collection of entities with the specified IDs from the database.
     /// </summary>
+    /// <remarks>
+    /// All deletes run in a single transaction, in chunks of at most 500 IDs per statement.
+    /// If any statement fails, the transaction is rolled back, no rows are deleted and the
+    /// cache is left unchanged. Duplicate IDs are counted once.
+    /// </remarks>
     /// <param name="ids">The collection of entity IDs to delete.</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The number of entities that were deleted.</returns>
     public virtual async Task<int> DeleteRangeAsync(IEnumerable<TKey> ids, CancellationToken cancellationToken = default)
     {
+        var idList = ids.Distinct().ToList();
+        if (idList.Count == 0)
+            return 0;
+
+        await _database.OpenAsync(cancellationToken);
+
         int deleted = 0;
-        foreach (var id in ids)
+        await using (var transaction = (SqliteTransaction)await _database.Connection.BeginTransactionAsync(cancellationToken))
         {
-            if (await DeleteAsync(id, cancellationToken))
-                deleted++;
+            for (int offset = 0; offset < idList.Count; offset += MaxDeleteBatchSize)
+            {
+                var count = Math.Min(MaxDeleteBatchSize, idList.Count - offset);
+
+                using var command = _database.Connection.CreateCommand();
+                command.Transaction = transaction;
+
+                var placeholders = new string[count];
+                for (int i = 0; i < count; i++)
+                {
+                    placeholders[i] = $"{PositionalParameterPrefix}{i}";
+                    command.Parameters.AddWithValue(placeholders[i], idList[offset + i]!);
+                }
+
+                command.CommandText = $"DELETE FROM {_tableName} WHERE {_primaryKeyColumn} IN ({string.Join(ColumnSeparator, placeholders)})";
+                deleted += await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
         }
+
+        lock (_cacheLock)
+        {
+            var deletedIds = new HashSet<TKey>(idList);
+            if (_cache.RemoveAll(e => deletedIds.Contains(GetId(e)!)) > 0)
+                _cacheVersion++;
+        }
+
         return deleted;
     }
 
@@ -531,13 +572,13 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
 
     protected virtual T MapFromReader(SqliteDataReader reader)
     {
+        var properties = GetColumnProperties(reader);
         var entity = Activator.CreateInstance<T>();
         for (int i = 0; i < reader.FieldCount; i++)
         {
-            var fieldName = reader.GetName(i);
-            var property = typeof(T).GetProperty(fieldName, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
+            var property = properties[i];
 
-            if (property is null || !property.CanWrite)
+            if (property is null)
                 continue;
 
             if (reader.IsDBNull(i))
@@ -558,6 +599,29 @@ public abstract class Repository<T, TKey> : IRepository<T, TKey> where T : class
             property.SetValue(entity, ConvertFromStorage(value, targetType));
         }
         return entity;
+    }
+
+    /// <summary>
+    /// Resolves the writable property for each column of the reader, keyed by the column-name sequence.
+    /// </summary>
+    private static PropertyInfo?[] GetColumnProperties(SqliteDataReader reader)
+    {
+        var names = new string[reader.FieldCount];
+        for (int i = 0; i < names.Length; i++)
+            names[i] = reader.GetName(i);
+
+        var key = string.Join('\0', names);
+        if (_columnPropertyCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var map = new PropertyInfo?[names.Length];
+        for (int i = 0; i < names.Length; i++)
+        {
+            var property = typeof(T).GetProperty(names[i], BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
+            map[i] = property is { CanWrite: true } ? property : null;
+        }
+
+        return _columnPropertyCache.GetOrAdd(key, map);
     }
 
     /// <summary>
