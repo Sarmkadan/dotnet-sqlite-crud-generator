@@ -123,6 +123,11 @@ public sealed class HttpRequestExecutor
         return await ExecuteWithRetryAsync(() => _httpClient.PostAsync(url, content));
     }
 
+    public async Task<HttpResponseMessage> PostAsync(string url, HttpContent content, CancellationToken cancellationToken)
+    {
+        return await ExecuteWithRetryAsync(() => _httpClient.PostAsync(url, content, cancellationToken), cancellationToken);
+    }
+
     public async Task<HttpResponseMessage> PutAsync(string url, HttpContent content)
     {
         return await ExecuteWithRetryAsync(() => _httpClient.PutAsync(url, content));
@@ -166,7 +171,7 @@ public sealed class HttpRequestExecutor
         }
     }
 
-    private async Task<HttpResponseMessage> ExecuteWithRetryAsync(Func<Task<HttpResponseMessage>> requestFunc)
+    private async Task<HttpResponseMessage> ExecuteWithRetryAsync(Func<Task<HttpResponseMessage>> requestFunc, CancellationToken cancellationToken = default)
     {
         HttpResponseMessage? lastResponse = null;
         Exception? lastException = null;
@@ -187,7 +192,10 @@ public sealed class HttpRequestExecutor
                     (int)response.StatusCode >= 500)
                 {
                     if (attempt < _maxRetries)
-                        await Task.Delay(_retryDelay);
+                    {
+                        response.Dispose();
+                        await Task.Delay(_retryDelay, cancellationToken);
+                    }
                 }
                 else
                 {
@@ -198,7 +206,7 @@ public sealed class HttpRequestExecutor
             {
                 lastException = ex;
                 if (attempt < _maxRetries)
-                    await Task.Delay(_retryDelay);
+                    await Task.Delay(_retryDelay, cancellationToken);
             }
         }
 
