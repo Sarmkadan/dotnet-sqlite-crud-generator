@@ -164,6 +164,23 @@ namespace DotNet.SQLite.CrudGenerator.Tests
         }
 
         /// <summary>
+        /// Tests that the default repository implementation (no soft-delete, single int key) compiles together with its interface.
+        /// </summary>
+        [Fact]
+        public async Task GenerateRepositoryImplementation_DefaultCustomer_CompilesWithInterface()
+        {
+            // Arrange
+            // Act
+            var interfacePath = await _generationService.GenerateRepositoryInterfaceAsync(typeof(IntegrationModels.Customer));
+            var implementationPath = await _generationService.GenerateRepositoryImplementationAsync(typeof(IntegrationModels.Customer));
+
+            // Assert
+            Path.GetFileName(implementationPath).Should().Be("CustomerRepository.cs");
+
+            await VerifyGeneratedCodeCompilesAsync(new[] { interfacePath, implementationPath });
+        }
+
+        /// <summary>
         /// Tests that the generated soft-delete repository implementation compiles together with its interface.
         /// </summary>
         [Fact]
